@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Shot trajectory simulator</title>
+<title>Biobuzz pollen trajectory</title>
 <meta name="claude:search" content="An interactive side-view simulator for a robot ball shooter. Sliders set flywheel command, hood position, distance, robot speed and ball properties; the page draws the ball's flight with quadratic air drag and backspin lift, and reports air time, height at the goal and whether the shot lands inside the goal window. A play button animates the ball.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -29,8 +29,8 @@ header h1{font-size:clamp(28px,4vw,44px)}
 header p{margin:6px 0 0;max-width:70ch;opacity:.92}
 </style>
 <header><div class="wrap">
-<h1>Shot trajectory simulator</h1>
-<p>Side view of one shot with quadratic air drag and backspin lift. Change any variable and the flight redraws; press play to watch the ball.</p>
+<h1>Biobuzz pollen trajectory: height vs range</h1>
+<p>Height (y-axis) against range (x-axis) for one shot, with quadratic air drag and backspin lift. Change any variable and the flight redraws; press play to watch the pollen.</p>
 </div></header>
 
 <style>
@@ -168,9 +168,12 @@ function draw(){
  cx.strokeStyle=sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zg-V.w));cx.lineTo(X(V.d),Z(V.zg+V.w));cx.stroke();
  cx.strokeStyle=mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zg-V.w));cx.stroke();cx.setLineDash([]);
  cx.fillStyle=mute;cx.fillText('goal window',X(V.d)+8,Z(V.zg+V.w)-4);
+ cx.fillStyle=mute;cx.textAlign='right';cx.fillText('range (in)',X(xmax),Z(0)-8);cx.textAlign='left';cx.fillText('height (in)',L+6,14);
  // trajectory
+ cx.save();cx.beginPath();cx.rect(X(0)-1,Z(zmax),X(xmax)-X(0)+2,Z(0)-Z(zmax));cx.clip();
  cx.strokeStyle=acc;cx.lineWidth=3;cx.beginPath();
  S.pts.forEach(([t,x,z],i)=>{if(z<0&&i>0)return;i?cx.lineTo(X(x),Z(z)):cx.moveTo(X(x),Z(z))});cx.stroke();
+ cx.restore();
  if(S.Zg!=null){cx.fillStyle=acc;cx.beginPath();cx.arc(X(V.d),Z(S.Zg),5,0,7);cx.fill()}
  // ball
  if(tA!=null){const i=Math.min(S.pts.length-1,Math.round(tA/0.001)),p=S.pts[i];
