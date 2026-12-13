@@ -1,22 +1,32 @@
-# Shot Simulator
+# Biobuzz Pollen Trajectory Simulator
 
-Interactive side-view simulator for a robot ball shooter. Open `index.html` in any browser (or the GitHub Pages link) and change the sliders; the trajectory, air time and hit/miss update live. Press **Play** to animate the ball.
+Interactive simulator for the robot's ball shooter. Open `index.html` in any browser (or the GitHub Pages link), change the sliders, and the shot updates live. Press **Play** to animate the robot and the ball.
+
+**Math writeup:** [docs/math.pdf](docs/math.pdf) (LaTeX source in `docs/math.tex`) derives every model below.
+
+## Views and modes
+
+- **View:** *2D: height vs range* (side view) or *3D: with turret* (drag to rotate, scroll to zoom, double-click to reset the camera).
+- **Aim:** *Lead (auto)* solves the turret yaw so the ball arrives at the goal centre sideways, accounting for robot motion (shoot-on-the-move lead); *Point at goal* aims straight at the goal; *Manual* adds your own yaw offset.
+- **Robot motion:** *Simple* uses a constant robot velocity and spin at release. *Kinematic model* starts the robot from an initial velocity with a drive input and runs the team's drive model for a release delay, so the shot launches from where the robot actually is and how fast it is moving. Presets: accelerating from rest, braking from top speed, cruising at top speed, spinning.
+
+Every input group has an info blurb explaining what it does and when it applies.
 
 ## What it models
 
-- **Quadratic air drag** on the ball (RK4, 1 ms steps), from its drag coefficient, diameter and mass.
-- **Backspin lift** as a fraction of gravity (undershooter backspin).
-- **Robot speed toward the goal** added to the ball's horizontal launch speed.
-- **Shooter maps**, assumed linear:
-  - exit speed = `aF × flywheel command + bF`
-  - launch angle = `θ0 + θ1 × hood position`
+- **Ball flight:** full quadratic air drag (RK4, 1 ms steps) from the ball's drag coefficient, diameter and mass, plus backspin lift as a fraction of gravity.
+- **Shooter maps (linear):** exit speed = `aF × flywheel command + bF`; launch angle = `θ0 + θ1 × hood position`.
+- **Launch velocity:** exit velocity along the turret's aim + the robot's velocity + the spin contribution from the turret's offset from the robot centre.
+- **Drive model:** per axis (forward, strafe, turn), the speed relaxes toward `input × top speed` with `dv/dt = −e / (b + 2a|e|)`, blending brake and accel coefficients by input, with mecanum input saturation and rotating-frame effects. Defaults come from the team's SOTM tuning.
 
 ## Outputs
 
-Whether the shot scores (or misses high/low and by how much), air time to the goal, height at the goal, exit speed, launch angle, apex height and entry angle.
+Whether the shot scores (or misses high, low, left or right, and by how much), air time, height and sideways position at the goal, exit speed, launch angle, turret yaw relative to the robot, lead angle, robot speed at release, apex height and entry angle.
 
 ## Calibrating
 
-The default shooter-map numbers are placeholders chosen so the default shot scores. To calibrate, set the flywheel command and hood position to a static shot you've taken, then adjust `aF`, `bF`, `θ0` and `θ1` until the simulated shot lands where the real ball did.
+The shooter-map defaults are placeholders chosen so the default shot scores. Set the flywheel command and hood position to a static shot you've taken, then adjust `aF`, `bF`, `θ0` and `θ1` until the simulated shot lands where the real ball did.
 
-Values are remembered in your browser; **Copy values** copies them as text.
+Distance to the goal is measured from the robot's centre; the turret sits `tx` inches forward of it (default −1.96, i.e. behind).
+
+Values and modes are remembered in your browser; **Copy values** copies them as text.

@@ -1,0 +1,395 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.05in]{geometry}
+\usepackage{amsmath,amssymb,mathtools,booktabs,bm,longtable}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{microtype}
+
+\newcommand{\ez}{\mathbf{e}_z}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\rr}{\mathbf{r}}
+\newcommand{\abs}[1]{\left|#1\right|}
+\newcommand{\norm}[1]{\left\|#1\right\|}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\inch}{\,\mathrm{in}}
+\newcommand{\ui}[1]{``#1\textquotedblright{}}
+
+\title{Biobuzz Pollen Trajectory Simulator: Mathematical Model}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+This note documents the mathematics implemented by the shot simulator for an FTC ball shooter: the coordinate conventions, the shooter maps, quadratic-drag ball flight, the launch-velocity composition used for shooting on the move, the aim modes (including the lead solver), a kinematic model of a mecanum drive, and a first-order error budget. Every variable is defined where it first appears. Units are inches, seconds and radians unless a degree value is stated (as in the user interface).
+\end{abstract}
+
+\tableofcontents
+
+%--------------------------------------------------------------------
+\section{Coordinates and conventions}\label{sec:coords}
+
+The \emph{world frame} has its origin where the robot starts. The $x$-axis points toward the goal, $y$ to the left (looking from the robot toward the goal) and $z$ up, so $(\mathbf{e}_x,\mathbf{e}_y,\ez)$ is right-handed and positive rotation about $\ez$ is counter-clockwise seen from above. The goal centre is $(d,0,z_g)$, so $d$ is the downrange distance from the start.
+
+The robot's heading $h$ is the angle of its forward axis measured counter-clockwise from the goal line ($\mathbf{e}_x$). The \emph{body frame} has axes (forward, left) and is related to the world frame by the rotation
+\begin{equation}
+R(h)=\begin{pmatrix}\cos h & -\sin h\\ \sin h & \cos h\end{pmatrix}.
+\end{equation}
+The turret pivot (where balls leave the robot, horizontally) sits at $\rr_b=(t_x,t_y)$ in the body frame, with default $t_x=-1.96$\,in and $t_y=0$ (behind the robot centre). In the world frame the offset from the robot centre is $\rr=R(h)\,\rr_b$, and the horizontal launch point is $\mathbf{p}=\mathbf{o}+\rr$, where $\mathbf{o}=(o_x,o_y)$ is the robot centre. The launch height is $z_0=12$\,in.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[>=Stealth]
+ \draw[->] (-0.5,0)--(9.6,0) node[right]{$x$};
+ \draw[->] (0,-1.8)--(0,3.6) node[above]{$y$};
+ \fill (0,0) circle (1.5pt) node[below left]{\small start};
+ % goal window
+ \draw[very thick,blue!60!black] (8,-1)--(8,1);
+ \node[blue!60!black,above right] at (8,1) {\small goal window};
+ \draw[<->] (8.6,-1)--(8.6,1); \node[right] at (8.6,0) {\small $g_w$};
+ \fill (8,0) circle (1.5pt) node[below left]{\small $(d,0)$};
+ % robot at (2.2,1.8), heading 25 deg
+ \begin{scope}[shift={(2.2,1.8)},rotate=25]
+  \draw[thick,fill=gray!15] (-0.9,-0.8) rectangle (0.9,0.8);
+  \draw[->,thick,red!70!black] (0,0)--(1.5,0);
+  \draw[->,thick,green!40!black] (0,0)--(0,1.3);
+  \fill (0,0) circle (1.2pt);
+  \fill[orange!80!black] (-0.55,0) circle (2.5pt);
+ \end{scope}
+ \node[red!70!black] at (3.95,2.5) {\small fwd};
+ \node[green!40!black] at (1.45,3.35) {\small left};
+ \node at (2.2,1.2) {\small $\mathbf{o}$};
+ % turret
+ \node[orange!80!black,anchor=east] at (-0.2,2.7) {\small turret $\mathbf{p}=\mathbf{o}+R(h)\mathbf{r}_b$};
+ \draw[->,orange!80!black] (-0.1,2.65)--(1.6,1.95);
+ % heading arc
+ \draw[gray] (2.2,1.8)--(4.4,1.8);
+ \draw[->] (3.4,1.8) arc (0:25:1.2);
+ \node at (3.7,2.05) {\small $h$};
+ % aim ray
+ \draw[dashed,orange!80!black] (1.7,1.58)--(8,0);
+ \draw[gray] (1.7,1.58)--(5.0,1.58);
+ \draw[->,orange!80!black,thick] (1.7,1.58)--(4.9,0.78);
+ \node[orange!80!black] at (6.0,1.0) {\small launch yaw $\phi$};
+ \draw[->] (4.1,1.58) arc (0:-14:2.4);
+\end{tikzpicture}
+\caption{Top view. The turret sits at body offset $\rr_b$; $h$ is the heading and $\phi$ the launch yaw, both measured counter-clockwise from $\mathbf{e}_x$. The ball must cross the plane $x=d$ inside the goal window.}\label{fig:topview}
+\end{figure}
+
+\paragraph{Goal window.}
+A shot scores if the ball crosses the plane $x=d$ with
+\begin{equation}
+\abs{y}\le \tfrac12 g_w,\qquad \abs{z-z_g}\le w,
+\end{equation}
+with $g_w=10$\,in, $z_g=53.5$\,in and $w=3.8$\,in. The ball is treated as a point; the tolerances above are the effective half-widths after accounting for the ball radius.
+
+%--------------------------------------------------------------------
+\section{Shooter maps}\label{sec:shooter}
+
+The shooter is controlled by a flywheel command $F$ and a hood servo position $\eta\in[0,1]$ (we write $\eta$ to avoid a clash with the heading $h$). Both maps are taken to be affine:
+\begin{align}
+v_0 &= a_F\,F + b_F, \label{eq:speedmap}\\
+\theta &= \theta_0+\theta_1\,\eta, \label{eq:pitchmap}
+\end{align}
+where $v_0$ is the ball exit speed relative to the robot (in/s), $\theta$ is the launch pitch above the horizontal, and $a_F,b_F,\theta_0,\theta_1$ are calibration constants fitted from \emph{static} shots (robot stationary). The shooter is an under-shooter: the ball is squeezed between the flywheel and a fixed surface so that it leaves with backspin. The calibration therefore already absorbs the average effect of the shooter's spin on the speed and pitch actually realised; the spin's remaining effect on the flight is handled by the lift fraction $L$ of Section~\ref{sec:flight}.
+
+%--------------------------------------------------------------------
+\section{Ball flight}\label{sec:flight}
+
+\subsection{Governing equations}
+The ball has diameter $D=2.86$\,in, mass $m=0.055$\,lb and drag coefficient $C_d=0.43$. With air density $\rho=1.225$\,kg/m$^3$ and frontal area $A=\pi D^2/4$, the quadratic drag acceleration on a ball of velocity $\vv=(v_x,v_y,v_z)$ is $-k\norm{\vv}\vv$ with
+\begin{equation}
+k=\frac{\rho\,C_d\,A}{2m}\approx 0.0438\ \mathrm{m^{-1}}\approx 1.11\times10^{-3}\ \mathrm{in^{-1}}.
+\end{equation}
+($k$ has units of inverse length: over a path length $\ell$ the speed decays roughly like $e^{-k\ell}$.) Including gravity, the position $\mathbf{x}=(x,y,z)$ obeys
+\begin{equation}
+\dot{\mathbf{x}}=\vv,\qquad
+\dot{\vv}=-k\norm{\vv}\,\vv-g_e\,\ez,\qquad g_e=g(1-L),
+\label{eq:flight}
+\end{equation}
+where $g=386.09$\,in/s$^2$. The factor $L\in[0,1)$ is a crude lumped \emph{backspin (Magnus) lift fraction}: backspin produces an upward force that we approximate as a constant fraction $L$ of the weight, which simply reduces the effective gravity to $g_e$. This ignores that the true Magnus force is perpendicular to $\vv$ and that spin decays; $L$ is a tuning knob, with $L=0$ recovering pure ballistic-plus-drag flight.
+
+\subsection{Why there is no closed form}
+Without drag, \eqref{eq:flight} is solved by parabolas. With drag, each component's equation involves the speed $\norm{\vv}=\sqrt{v_x^2+v_y^2+v_z^2}$, which couples all components nonlinearly. The purely horizontal ($v_x'=-kv_x^2$ gives $v_x=v_{x0}/(1+kv_{x0}t)$) and purely vertical cases are elementary, but the coupled problem is not. Even in the vertical plane, writing $v_x=\norm{\vv}\cos\psi$ with $\psi$ the flight-path angle gives $\dot\psi=-g_e\cos\psi/\norm{\vv}$ and
+\begin{equation}
+\frac{\dd}{\dd\psi}\Big(\frac1{v_x^{2}}\Big)=-\frac{2k}{g_e\cos^3\psi},
+\end{equation}
+so $v_x(\psi)$ is explicit (through $\int\sec^3\psi\,\dd\psi$), but $t(\psi)$, $x(\psi)$ and $z(\psi)$ require further non-elementary quadratures, and inverting them to find the launch angle that hits a given point is transcendental. In 3D there is no such reduction. The simulator therefore integrates \eqref{eq:flight} numerically.
+
+\subsection{A linearised special case}
+Freezing the speed at its launch value $\norm{\vv}\approx\norm{\vv_0}$ replaces the drag by a linear one, $\dot{\vv}=-\lambda\vv-g_e\ez$ with $\lambda=k\norm{\vv_0}$ (units 1/s), which is solvable in closed form:
+\begin{align}
+x(t)&=v_{x0}\,\frac{1-e^{-\lambda t}}{\lambda},\\
+z(t)&=z_0+\Big(v_{z0}+\frac{g_e}{\lambda}\Big)\frac{1-e^{-\lambda t}}{\lambda}-\frac{g_e\,t}{\lambda}.
+\end{align}
+As $\lambda\to0$ these recover $x=v_{x0}t$ and $z=z_0+v_{z0}t-\tfrac12g_et^2$. For the team's shots this approximation differs from the full model by about 0.5\,in in crossing height and about 6\,ms in air time, which makes it useful for sanity checks and for deriving sensitivities, but the simulator uses the full model.
+
+\subsection{Numerical integration and outputs}
+The state $\mathbf{s}=(\mathbf{x},\vv)$ is advanced by the classical fourth-order Runge--Kutta scheme
+\begin{equation}
+\mathbf{s}_{n+1}=\mathbf{s}_n+\tfrac{\Delta t}{6}\,(\mathbf{k}_1+2\mathbf{k}_2+2\mathbf{k}_3+\mathbf{k}_4),\qquad \Delta t=1\ \mathrm{ms},
+\end{equation}
+where $\mathbf{k}_i$ are the usual stage evaluations of the right-hand side of \eqref{eq:flight}. Integration stops at the first step with $x_{n+1}\ge d$, or earlier if the ball reaches the floor ($z_{n+1}\le0$), if the elapsed time reaches the 3\,s cap, or if the range passes the cutoff $x>d+80$\,in. When the plane is reached, the crossing is then located by linear interpolation inside that step, with
+\begin{equation}
+\beta=\frac{d-x_n}{x_{n+1}-x_n},\qquad T=t_n+\beta\,\Delta t,\qquad
+(y,z)_{\mathrm{cross}}=(1-\beta)(y,z)_n+\beta\,(y,z)_{n+1}.
+\end{equation}
+Otherwise the simulator reports a miss without a crossing: \ui{Lands short} if the floor was reached first, \ui{Robot is past the goal plane} if the launch point already lies beyond the plane $x=d$, and \ui{Never reaches the goal} for the time cap, the range cutoff or $v_x\le0$. A shot that does cross is labelled \ui{Scores} if $\abs{y}\le g_w/2$ and $\abs{z-z_g}\le w$; otherwise \ui{Too high}/\ui{Too low} or \ui{Misses left}/\ui{Misses right}, according to whether the vertical or the lateral error is larger relative to its tolerance. With $\Delta t=1$\,ms and RK4, the interpolation error dominates the integration error and is far below the goal tolerances. The outputs are:
+\begin{itemize}
+ \item the air time $T$ to the plane $x=d$;
+ \item the crossing height $z_{\mathrm{cross}}$ and sideways position $y_{\mathrm{cross}}$;
+ \item the apex height $\max_n z_n$;
+ \item the entry angle $\gamma=-\arctan\!\big(v_z/\sqrt{v_x^2+v_y^2}\big)$ at the crossing, positive when descending.
+\end{itemize}
+
+\paragraph{Drag on the sideways component.}
+Drag acts on the ball's \emph{whole} velocity, including the sideways velocity inherited from a moving robot. Freezing $\norm{\vv}$ as above, $v_y(t)\approx v_{y0}e^{-\lambda t}$. For the default shot $\lambda=k\norm{\vv_0}\approx1.11\times10^{-3}\times229.6\approx0.255$\,s$^{-1}$, so over a flight of about 0.455\,s the factor $e^{-\lambda t}$ falls to about $e^{-0.255\times0.455}\approx0.89$ on arrival and averages about 0.945 along the way: the ball retains about 94.5\% of the sideways displacement it would have in vacuum, i.e.\ drag removes only about 5.5\% of the inherited sideways displacement. This is small but not negligible against a $\pm5$\,in window, and it is why the lead solver of Section~\ref{sec:aim} uses the full model instead of vacuum geometry.
+
+%--------------------------------------------------------------------
+\section{Launch velocity and shooting on the move}\label{sec:launch}
+
+\subsection{Velocity composition}
+Let $\phi$ be the launch yaw (world frame, counter-clockwise from $\mathbf{e}_x$). Relative to the robot the ball leaves at speed $v_0$ with direction $(\cos\theta\cos\phi,\cos\theta\sin\phi,\sin\theta)$. The turret is not at the robot's centre, so a rotating robot adds the rigid-body velocity $\boldsymbol\omega\times\rr$ of the launch point. With $\boldsymbol\omega=\omega\,\ez$ and $\rr=(r_x,r_y,0)$,
+\begin{equation}
+\vv_{\mathrm{launch}}=v_0\begin{pmatrix}\cos\theta\cos\phi\\ \cos\theta\sin\phi\\ \sin\theta\end{pmatrix}
++\vv_{\mathrm{ctr}}+\boldsymbol\omega\times\rr,\qquad
+\boldsymbol\omega\times\rr=\begin{pmatrix}-\omega r_y\\ \omega r_x\\ 0\end{pmatrix}.
+\label{eq:vlaunch}
+\end{equation}
+Here $\vv_{\mathrm{ctr}}$ is the horizontal world-frame velocity of the robot centre. Because the flywheel imparts velocity relative to the robot, the robot's velocity adds vectorially (Galilean invariance), while the spin is unaffected. The robot velocity and heading used are those at the \emph{release instant}, which differs from the command time by a delay $\tau$ (Section~\ref{sec:drive}).
+
+\subsection{Aim modes}\label{sec:aim}
+\begin{description}
+\item[Point at goal.] $\phi_p=\operatorname{atan2}(-p_y,\;d-p_x)$ aims along the straight line from the launch point $\mathbf{p}=(p_x,p_y)$ to the goal centre. It is exact whenever the robot-induced horizontal velocity $\vv_{\mathrm{rob}}$ (defined below) is zero, with or without drag, because drag acts along the velocity and so keeps the ball in the vertical plane through the aim line.
+\item[Manual.] $\phi=\phi_p+\phi_{\mathrm{off}}$, with a user-supplied offset.
+\item[Lead (auto).] Solve $y_{\mathrm{cross}}(\phi)=0$ for the world yaw $\phi$, where $y_{\mathrm{cross}}$ is the sideways crossing position returned by the full flight model for the launch velocity \eqref{eq:vlaunch}. The solver is a secant iteration on $\phi$ starting at $\phi_p$ (each evaluation is one integration), taking at most 14 steps, with every iterate clamped to within $\pm1.2$\,rad of $\phi_p$; if an iterate's flight fails to reach the goal plane, the step is halved back toward the last iterate that did. It keeps the best iterate whose flight reaches the goal plane and declares convergence when $\abs{y_{\mathrm{cross}}}<0.5$\,in; otherwise the simulator reports ``no solution'' for the lead angle.
+\end{description}
+
+\paragraph{Existence and uniqueness.}
+Write the horizontal launch velocity as $\mathbf{q}=\sigma(\cos\phi,\sin\phi)+\vv_{\mathrm{rob}}$ with $\sigma=v_0\cos\theta$ and $\vv_{\mathrm{rob}}$ the horizontal robot-induced velocity, $\vv_{\mathrm{ctr}}+\boldsymbol\omega\times\rr$ from \eqref{eq:vlaunch}. In vacuum the crossing position is $y_{\mathrm{cross}}=p_y+(d-p_x)\,q_y/q_x$, and
+\begin{equation}
+\frac{\dd}{\dd\phi}\frac{q_y}{q_x}
+=\frac{\sigma\cos\phi\,q_x+\sigma\sin\phi\,q_y}{q_x^2}
+=\frac{\sigma\,(\sigma+\vv_{\mathrm{rob}}\cdot\hat{\mathbf e}_\phi)}{q_x^2}>0
+\quad\text{whenever } \sigma>\norm{\vv_{\mathrm{rob}}},
+\end{equation}
+with $\hat{\mathbf e}_\phi=(\cos\phi,\sin\phi)$. So in vacuum, if $\sigma>\norm{\vv_{\mathrm{rob}}}$ and the ball reaches the plane, the miss distance is strictly increasing in $\phi$ on the interval of yaws where $q_x>0$ and tends to $\mp\infty$ at its ends, so there is exactly one root. This is a statement about vacuum only. With gravity, drag and the floor a root need not exist: the shot may land short of the plane for every yaw, or $\sigma\le\norm{\vv_{\mathrm{rob}}}$, which is possible with the default calibration since at hood 0 $\sigma\approx97$\,in/s, about the forward top speed. In those cases the simulator reports ``no solution''.
+
+\paragraph{Virtual target.}
+In vacuum the root satisfies $\sigma\,\hat{\mathbf e}_\phi+\vv_{\mathrm{rob}}\parallel(\text{goal}-\mathbf{p})$, which is equivalent to aiming the shooter at the \emph{virtual target}
+\begin{equation}
+\mathbf{g}_{\mathrm{virt}}=\mathbf{g}-\vv_{\mathrm{rob}}\,T,
+\end{equation}
+the goal shifted by minus the robot-induced velocity times the air time $T$ (the ball is carried by $\vv_{\mathrm{rob}}T$ during flight and so must be aimed that far upstream). The lead mode is the generalisation of this idea to drag: instead of a single $T$ and straight lines, it solves the full-model root directly.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[>=Stealth,scale=1.0]
+ \coordinate (P) at (0,0);
+ \coordinate (G) at (8,0.3);
+ \coordinate (V) at (8,2.6);
+ \fill (P) circle (2pt) node[below left]{launch point $\mathbf{p}$};
+ \fill[blue!60!black] (G) circle (2.5pt) node[below right]{goal $\mathbf{g}$};
+ \fill[red!70!black] (V) circle (2.5pt) node[above right]{virtual target $\mathbf{g}-\vv_{\mathrm{rob}}T$};
+ \draw[->,blue!60!black,dashed] (V)--(G) node[midway,right]{\small $\vv_{\mathrm{rob}}T$};
+ \draw[->,thick,red!70!black] (P)--(V);
+ \node[red!70!black,rotate=18] at (3.6,1.55) {\small aim here};
+ \draw[->,thick] (P)--(G) node[midway,below]{\small naive aim $\phi_p$};
+ \draw[->] (2.1,0.07) arc (1:17:2.1);
+ \node at (2.6,0.55) {\small lead};
+\end{tikzpicture}
+\caption{Virtual-target picture for a robot moving sideways. The robot-induced velocity $\vv_{\mathrm{rob}}$ carries the ball a distance $\vv_{\mathrm{rob}}T$ during flight, so the shooter aims at the goal shifted by $-\vv_{\mathrm{rob}}T$. The lead mode finds the same point with the drag model, without assuming straight lines.}\label{fig:virtual}
+\end{figure}
+
+\subsection{Air time on the robot: a fixed point (background theory)}
+This subsection is background for the robot's own code and is not used by the simulator, which does not iterate on air time: it simulates the flight from the actual release pose. Drive-by shooting needs $T$ \emph{before} the shot, but $T$ depends on the horizontal distance to the target, which changes while the robot moves. Let $T(\delta)$ denote the air time over horizontal distance $\delta$ to the target (the virtual target of the previous paragraph, not the distance at release), let $d_0$ be the distance at the command time and $v$ the approach speed. The consistent air time satisfies
+\begin{equation}
+t=T(d_0-v\,t).
+\end{equation}
+\emph{Fixed-point iteration} $t_{j+1}=T(d_0-vt_j)$ has derivative $-\kappa$ with $\kappa=v\,T'(\delta)$ (the rate at which air time changes per unit time of motion; $\kappa>0$ when approaching, $\kappa<0$ when receding), so it converges when $\abs{\kappa}<1$. For the default shot the mean horizontal speed is $60/0.455\approx132$\,in/s, so $T'\approx1/132$\,s/in and $\abs{\kappa}\approx0.45$ at $v=60$\,in/s: the error roughly halves per step (and alternates in sign), which is linear convergence, adequate for a few iterations. \emph{Newton's method} on $\Phi(t)=t-T(d_0-vt)$ has $\Phi'(t)=1+\kappa$ and converges quadratically, typically needing one or two steps, at the cost of estimating $T'$ (a finite difference of the flight model). It requires $\Phi'\neq0$, i.e.\ $\kappa\neq-1$, which would need a receding speed of about 132\,in/s, far from the operating range.
+
+%--------------------------------------------------------------------
+\section{Robot kinematic (drive) model}\label{sec:drive}
+
+The shot happens a delay $\tau$ after the command, during which a real robot is still accelerating or braking. The simulator therefore advances a kinematic model of the drive to obtain pose, velocity and angular velocity at release, which then enter \eqref{eq:vlaunch}.
+
+\subsection{Inputs and saturation}
+There are three body axes $i\in\{\text{fwd},\text{str},\text{trn}\}$ (forward, strafe, turn), with inputs $u_i\in[-1,1]$. A mecanum drive cannot reach full speed on all axes at once: wheel commands saturate. If $\sum_i\abs{u_i}>1$ the inputs are rescaled,
+\begin{equation}
+u_i\;\leftarrow\;\frac{u_i}{\sum_j\abs{u_j}}\quad\text{when }\sum_j\abs{u_j}>1.
+\end{equation}
+As a model assumption, the set of reachable steady velocities is taken to be $\{\sum_i\abs{v_i/v_{\max,i}}\le1\}$: a rhombus in the (forward, strafe) plane and an octahedron in all three axes, with vertices at $\pm v_{\max,i}$ on each axis. The equilibrium (commanded) velocity on axis $i$ is $v_{\mathrm{eq},i}=u_iv_{\max,i}$, with $v_{\max}$ the top speeds in the table of Section~\ref{sec:params}.
+
+\subsection{Relaxation law}
+Per axis, let $v$ be the velocity, $v_{\mathrm{eq}}=u\,v_{\max}$ the target, and $e=v-v_{\mathrm{eq}}$ the error. The model is
+\begin{equation}
+\dot e=-\frac{e}{b+2a\abs{e}},\qquad b,a\ge0,
+\label{eq:relax}
+\end{equation}
+with $b$ in seconds and $a$ in s$^2$/in (s$^2$/rad for heading). The relaxation rate depends on the size of the error: the quadratic term $a$ lengthens the effective time constant $b+2a\abs e$ for large errors, so a large velocity change starts out nearly linearly (a roughly constant deceleration $1/(2a)$, as with Coulomb friction) and only becomes exponential, with time constant $b$, once $\abs e$ is small.
+
+\paragraph{Derivation.} Suppose that when the input is cut ($v_{\mathrm{eq}}=0$) a velocity $v$ takes the distance
+\begin{equation}
+\Delta_{\mathrm{stop}}(v)=b\abs{v}+a\,v^2
+\end{equation}
+to stop (a standard empirical fit: $b$ is a reaction/linear part, $a$ a constant-deceleration part, since constant deceleration $\alpha$ gives $\Delta_{\mathrm{stop}}=v^2/(2\alpha)$). Now assume the dynamics is \emph{autonomous in $v$}: the acceleration depends only on the current velocity. Along a stop, position $x$ and velocity change together, and the quantity $x+\Delta_{\mathrm{stop}}(v)$ (position plus remaining stopping distance) is constant, since the robot will always stop at the same place. Differentiating with $\dot x=v$ gives $v+\Delta_{\mathrm{stop}}'(v)\dot v=0$, i.e.
+\begin{equation}
+\dot v=-\frac{v}{\Delta_{\mathrm{stop}}'(v)}=-\frac{v}{b+2a\abs{v}},
+\end{equation}
+which is \eqref{eq:relax} for $e=v$. The general law applies the same relation to the error $e=v-v_{\mathrm{eq}}$, so acceleration toward any target uses the same shape.
+
+\paragraph{Exact solution.} Let $\varepsilon=\abs e$. Then $\dot\varepsilon=-\varepsilon/(b+2a\varepsilon)$, i.e.\ $(b/\varepsilon+2a)\,\dd\varepsilon=-\dd t$, which integrates to $b\ln(\varepsilon/\varepsilon_0)+2a(\varepsilon-\varepsilon_0)=-t$. With $\zeta=2a\varepsilon/b$ this reads $\zeta\,e^{\zeta}=\zeta_0\,e^{\zeta_0-t/b}$, whose solution is the Lambert $W$ function ($W(z)e^{W(z)}=z$):
+\begin{equation}
+\abs{e(t)}=\frac{b}{2a}\,W\!\Big(\frac{2a}{b}\abs{e_0}\exp\!\Big(\frac{2a}{b}\abs{e_0}-\frac tb\Big)\Big),
+\end{equation}
+with the sign of $e$ preserved. The displacement follows from $e\,\dd t=-(b+2a\abs{e})\,\dd e$ for $e>0$ (and its mirror for $e<0$):
+\begin{equation}
+x(t)=v_{\mathrm{eq}}\,t+\operatorname{sign}(e_0)\Big[b\big(\abs{e_0}-\abs{e}\big)+a\big(e_0^2-e^2\big)\Big].
+\end{equation}
+\paragraph{Special cases.} For $a=0$, $\dot e=-e/b$: exponential decay with time constant $b$ and $x(t)=v_{\mathrm{eq}}t+e_0b(1-e^{-t/b})$. For $b=0$, $\dot e=-\operatorname{sign}(e)/(2a)$: constant deceleration $1/(2a)$ until $e=0$ (reached at $t=2a\abs{e_0}$).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.78\textwidth,height=6.2cm,xlabel={$t$ (s)},ylabel={$\abs{e}$ (in/s)},
+ xmin=0,xmax=0.6,ymin=0,ymax=100,legend pos=north east,legend cell align=left,grid=both,
+ grid style={gray!20},every axis plot/.append style={thick}]
+ \addplot[blue!70!black,domain=0:0.6,samples=60]{97*exp(-x/0.10575)};
+ \addlegendentry{$a=0$ (exponential)}
+ \addplot[red!70!black,samples=120,variable=\s,domain=3:97]
+  ({0.10575*ln(97/\s)+2*0.0016145*(97-\s)},{\s});
+ \addlegendentry{$a=0.00161$ (forward brake fit)}
+\end{axis}
+\end{tikzpicture}
+\caption{Braking from $97$\,in/s ($e_0=97$, $v_{\mathrm{eq}}=0$) under \eqref{eq:relax} with the forward brake coefficient $b=0.10575$\,s. The quadratic term $a$ slows the decay of large errors, producing a nearly linear (near-constant-deceleration) initial phase before the exponential tail; the red curve is the exact solution, plotted parametrically in $\varepsilon=\abs e$ via $t=b\ln(\varepsilon_0/\varepsilon)+2a(\varepsilon_0-\varepsilon)$.}\label{fig:relax}
+\end{figure}
+
+\subsection{Coefficient scheduling}
+The coefficients depend on how hard the axis is driven. They interpolate linearly in $\abs{u_i}$ between the braking values ($u=0$) and the accelerating values ($\abs u=1$):
+\begin{equation}
+b_i=b_i^{\mathrm{brk}}+\big(b_i^{\mathrm{acc}}-b_i^{\mathrm{brk}}\big)\abs{u_i},\qquad
+a_i=a_i^{\mathrm{brk}}+\big(a_i^{\mathrm{acc}}-a_i^{\mathrm{brk}}\big)\abs{u_i}.
+\end{equation}
+If the input opposes the current velocity ($u_iv_i<0$), the axis is actively braking and the \emph{brake} values are used.
+
+\paragraph{Motor-model motivation.}
+For a brushed DC drive motor with applied voltage fraction $u$, battery voltage $V$, velocity $v$, Coulomb friction $k_S$ and back-EMF/viscous coupling $k_V$, the accelerating branch is
+\begin{equation}
+\dot v=k_U\,u\,V-k_S\operatorname{sgn}(v)-k_V\,v,
+\end{equation}
+an exponential approach to the top speed $(k_UuV-k_S)/k_V$ with time constant $1/k_V$. The top speed is proportional to the battery voltage only when $k_S$ is negligible, whereas the time constant is voltage-independent. With the windings shorted (braking), the motor only dissipates energy, $\dot v=-k_S\operatorname{sgn}(v)-k_Bv$, which does not involve $V$ at all. Hence voltage compensation scales only $v_{\max}$ and leaves $a,b$ unchanged. The friction term $k_S$ is what produces the constant-deceleration (quadratic $a$) part of the stopping distance.
+
+\subsection{Rotating frame}
+The relaxation law is a force law written in \emph{body-frame} components, but momentum is conserved in the \emph{field} (inertial) frame. If $(v_f,v_s)$ are the forward and strafe components of the velocity, $\omega$ the angular velocity, and $(f_f,f_s,f_\omega)$ the relaxation-law accelerations from \eqref{eq:relax}, then differentiating a vector expressed in a rotating frame adds $-\boldsymbol\omega\times\vv$:
+\begin{align}
+\dot v_f&=f_f+\omega\,v_s,\\
+\dot v_s&=f_s-\omega\,v_f,\\
+\dot\omega&=f_\omega.
+\end{align}
+A consequence: when driving forward and turning with no strafe input ($u_s=0$), the strafe axis uses the \emph{brake} coefficients $b,a$ (the input does not oppose the velocity but is zero, so $u_s v_s=0$ and the interpolation of the previous subsection sits at $\abs{u_s}=0$). The steady state $\dot v_s=0$ of $\dot v_s=-v_s/(b+2a\abs{v_s})-\omega v_f$ satisfies $\abs{v_s}/(b+2a\abs{v_s})=\abs{\omega v_f}$, so
+\begin{equation}
+v_s=-\frac{b_s^{\mathrm{brk}}\,\omega\,v_f}{1-2a_s^{\mathrm{brk}}\abs{\omega v_f}},\qquad\text{and}\quad v_s\approx-b_s^{\mathrm{brk}}\,\omega\,v_f\ \ \text{only for small }2a_s^{\mathrm{brk}}\abs{\omega v_f}.
+\end{equation}
+This is an \emph{outward sideslip}: for a left turn ($\omega>0$) the robot slides to the right, away from the centre of the turn. The steady state exists only if $2a\abs{\omega v_f}<1$; for $2a\abs{\omega v_f}\ge1$ there is none and the sideslip keeps growing (for example $v_f=90$\,in/s, $\omega=4$\,rad/s and $a=0.0016202$ give $2a\abs{\omega v_f}\approx1.17$). The pose is integrated from
+\begin{equation}
+\dot o_x=\cos h\,v_f-\sin h\,v_s,\qquad
+\dot o_y=\sin h\,v_f+\cos h\,v_s,\qquad
+\dot h=\omega.
+\end{equation}
+
+\paragraph{Time stepping.} The whole system is advanced by explicit Euler with a fixed step of 1\,ms. On each axis the velocity update $v\leftarrow v+\Delta t\,\dot v$ is clamped so that it cannot overshoot the target $v_{\mathrm{eq}}$ (the sign of $v-v_{\mathrm{eq}}$ may not change within a step). The pose update uses the heading from before the step together with the already updated velocities. Setting $b=a=0$ on an axis means an instant stop: the velocity jumps to $v_{\mathrm{eq}}$ in one step.
+
+\subsection{Default parameters}\label{sec:params}
+\begin{table}[ht]
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & forward & strafe & turn\\
+\midrule
+$v_{\max,i}$ & 97 in/s & 77 in/s & 8.61 rad/s\\
+$a_i^{\mathrm{acc}}$ & 0 & 0 & 0\\
+$b_i^{\mathrm{acc}}$ (s) & 0.36 & 0.39 & 0.15\\
+$b_i^{\mathrm{brk}}$ (s) & 0.10575 & 0.07354 & 0.05442\\
+$a_i^{\mathrm{brk}}$ (s$^2$/in; s$^2$/rad for turn) & 0.0016145 & 0.0016202 & 0.0052686\\
+\bottomrule
+\end{tabular}
+\caption{Default drive parameters.}\label{tab:drive}
+\end{table}
+
+%--------------------------------------------------------------------
+\section{Error budget for shooting on the move}\label{sec:errors}
+
+Let $v_\perp$ be the robot velocity component perpendicular to the line of fire, $v_r$ the component along it, $a_\perp$ the perpendicular acceleration, and $t_{\mathrm{air}}$ the air time. A linearised estimate of the lateral miss $\delta$ (the sum is a worst case for these linearised terms) is
+\begin{equation}
+\delta\;\approx\;v_\perp\,\delta\tau\;+\;t_{\mathrm{air}}\,a_\perp\,\delta\tau\;+\;\abs{v_\perp}\,\delta t_{\mathrm{air}}\;+\;t_{\mathrm{air}}\,\delta v_{\mathrm{est}}.
+\end{equation}
+The terms are, in order: (i) error $\delta\tau$ in the release delay moves the launch point by $v_\perp\delta\tau$; (ii) the same error changes the robot's velocity at release by $a_\perp\delta\tau$, which the ball carries for $t_{\mathrm{air}}$; (iii) an error $\delta t_{\mathrm{air}}$ in the predicted air time mis-places the virtual target: the sideways carry $v_\perp t_{\mathrm{air}}$ is wrong by $\abs{v_\perp}\delta t_{\mathrm{air}}$ (the radial speed $v_r$ enters only indirectly, as a reason $t_{\mathrm{air}}$ is mispredicted, since it changes the distance and hence the flight time); (iv) an error $\delta v_{\mathrm{est}}$ in the velocity estimate is applied for the whole flight.
+
+\paragraph{Worked example.} Take $v=60$\,in/s (bounding each term with the full speed, so $\abs{v_\perp}=60$\,in/s), $t_{\mathrm{air}}=0.45$\,s, $\delta\tau=20$\,ms, $a_\perp=150$\,in/s$^2$ (roughly 0.4\,s to reach 60\,in/s), $\delta t_{\mathrm{air}}=20$\,ms and $\delta v_{\mathrm{est}}=5$\,in/s:
+\begin{equation}
+\underbrace{1.2}_{v_\perp\delta\tau}+\underbrace{1.35}_{t a_\perp\delta\tau}+\underbrace{1.2}_{\abs{v_\perp}\delta t}+\underbrace{2.25}_{t\,\delta v}\approx 6.0\ \mathrm{in}\quad\text{(worst case)},
+\end{equation}
+\begin{equation}
+\sqrt{1.2^2+1.35^2+1.2^2+2.25^2}\approx3.1\ \mathrm{in}\quad\text{(independent errors)}.
+\end{equation}
+The root-sum-square value assumes independent zero-mean errors and is not a bound. The goal half-width is $\pm5$\,in, so independent errors of this size use more than half of the lateral margin, and a coherent worst case can leave it. The vertical tolerance is $\pm3.8$\,in; radial-timing errors move the crossing height by about the path slope times $v_r\,\delta\tau$, roughly $0.6\times60\times0.02\approx0.7$\,in for a steep entry of slope $0.6$ (the default shot's entry is nearly flat, so the effect there is smaller still), much smaller than the lateral terms. In this example the velocity-estimation term is the largest single contribution; aim-solver error is not part of the budget. The numbers here are illustrative and not measured.
+
+%--------------------------------------------------------------------
+\section{Simulator usage summary}\label{sec:usage}
+
+Quoted text is the exact label in the user interface. The robot always starts at the world origin, so there is no start input. The two UI names that differ from the notation of this note are the hood position (written $\eta$ here, to avoid a clash with the heading) and the robot heading (written $h$ here).
+
+\paragraph{View.} The control \ui{View} switches between \ui{2D: height vs range} and \ui{3D: with turret}. Both show the same 3D trajectory of \eqref{eq:flight}; the 2D view is its projection onto the $x$--$z$ plane (the sideways coordinate is ignored), not a separate vertical-plane model.
+
+\paragraph{Aim.} \ui{Lead (auto)} (the root-finding mode of Section~\ref{sec:aim}), \ui{Point at goal}, or \ui{Manual}, which adds the input \ui{Manual yaw offset (+ = left)} in degrees to $\phi_p$.
+
+\paragraph{Robot motion.} \ui{Simple} or \ui{Kinematic model}.
+\begin{itemize}
+ \item \ui{Simple}: constant world-frame $\vv_{\mathrm{ctr}}$ and $\omega$ in \eqref{eq:vlaunch}, set by \ui{Robot speed toward goal}, \ui{Robot speed to the left} and \ui{Robot spin rate}.
+ \item \ui{Kinematic model} (Section~\ref{sec:drive}): initial state \ui{Initial forward speed}, \ui{Initial left speed}, \ui{Initial spin rate}; inputs \ui{Drive input forward}, \ui{Drive input strafe (+ = left)}, \ui{Drive input turn (+ = CCW)}; \ui{Release delay}; the checkbox \ui{rotating frame}; and the group \ui{Drive model} with rows \ui{Top speed \ldots}, \ui{Accel b \ldots}, \ui{Accel a \ldots}, \ui{Brake b \ldots}, \ui{Brake a \ldots} (the parameters of Table~\ref{tab:drive}, one row per axis). The presets are \ui{Accelerating from rest}, \ui{Braking from top speed}, \ui{Cruising at top speed} and \ui{Spinning}. \ui{Spinning} is pure rotation ($v_f=0$), so it produces no sideslip; to see the outward sideslip of Section~\ref{sec:drive} use a forward drive input together with a turn input.
+\end{itemize}
+
+\paragraph{Other inputs.} \ui{Distance to goal}, \ui{Flywheel command}, \ui{Hood position}, \ui{Turret offset forward}, \ui{Turret offset left}, \ui{Robot heading}, \ui{Backspin lift (fraction of gravity)}, \ui{Goal aim height}, \ui{Vertical tolerance ($\pm$)}, \ui{Goal width}, \ui{Launch height}, the shooter calibration (\ui{Exit speed per flywheel unit}, \ui{Exit speed offset}, \ui{Launch angle at hood 0}, \ui{Launch angle change, hood 0 to 1}) and the ball (\ui{Drag coefficient}, \ui{Diameter}, \ui{Mass}).
+
+\paragraph{Outputs.} The result card \ui{Result at $N$ in} ($N$ the goal distance) shows one verdict: \ui{Scores}, \ui{Too high}, \ui{Too low}, \ui{Misses left}, \ui{Misses right}, \ui{Lands short}, \ui{Robot is past the goal plane} or \ui{Never reaches the goal} (Section~\ref{sec:flight}). The readouts are \ui{Air time to goal}, \ui{Height at goal}, \ui{Sideways miss at goal}, \ui{Turret yaw vs robot}, \ui{Lead angle} (which shows a no-solution state when the lead solve fails), \ui{Robot speed at release}, \ui{Exit speed}, \ui{Launch angle}, \ui{Apex height} and \ui{Entry angle}. The buttons are \ui{Play}/\ui{Stop} (animate the flight), \ui{Reset values} and \ui{Copy values}.
+
+\paragraph{Symbols and labels.}
+\begin{longtable}{@{}p{0.14\textwidth}p{0.78\textwidth}@{}}
+\toprule
+Symbol & UI label\\
+\midrule
+\endhead
+$d$ & \ui{Distance to goal}\\
+$F$ & \ui{Flywheel command}\\
+$\eta$ & \ui{Hood position} (the UI does not use the letter $\eta$)\\
+$t_x,\ t_y$ & \ui{Turret offset forward}, \ui{Turret offset left}\\
+$h$ & \ui{Robot heading} (the UI does not use the letter $h$)\\
+$L$ & \ui{Backspin lift (fraction of gravity)}\\
+$z_g$ & \ui{Goal aim height}\\
+$w$ & \ui{Vertical tolerance ($\pm$)}\\
+$g_w$ & \ui{Goal width}\\
+$z_0$ & \ui{Launch height}\\
+$a_F,\ b_F$ & \ui{Exit speed per flywheel unit}, \ui{Exit speed offset}\\
+$\theta_0,\ \theta_1$ & \ui{Launch angle at hood 0}, \ui{Launch angle change, hood 0 to 1}\\
+$C_d,\ D,\ m$ & \ui{Drag coefficient}, \ui{Diameter}, \ui{Mass}\\
+$\phi_{\mathrm{off}}$ & \ui{Manual yaw offset (+ = left)}\\
+$\tau$ & \ui{Release delay}\\
+$u_{\mathrm{fwd}},u_{\mathrm{str}},u_{\mathrm{trn}}$ & \ui{Drive input forward}, \ui{Drive input strafe (+ = left)}, \ui{Drive input turn (+ = CCW)}\\
+$T$ & \ui{Air time to goal}\\
+$z_{\mathrm{cross}}$ & \ui{Height at goal}\\
+$y_{\mathrm{cross}}$ & \ui{Sideways miss at goal}\\
+$\phi-h$ & \ui{Turret yaw vs robot}\\
+$\phi-\phi_p$ & \ui{Lead angle}\\
+$\norm{\vv_{\mathrm{ctr}}}$ & \ui{Robot speed at release}\\
+$v_0$ & \ui{Exit speed}\\
+$\theta$ & \ui{Launch angle}\\
+$\max z$ & \ui{Apex height}\\
+$\gamma$ & \ui{Entry angle}\\
+\bottomrule
+\end{longtable}
+
+\end{document}

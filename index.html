@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Biobuzz pollen trajectory</title>
-<meta name="claude:search" content="An interactive side-view simulator for a robot ball shooter. Sliders set flywheel command, hood position, distance, robot speed and ball properties; the page draws the ball's flight with quadratic air drag and backspin lift, and reports air time, height at the goal and whether the shot lands inside the goal window. A play button animates the ball.">
+<meta name="claude:search" content="An interactive simulator for a robot ball shooter with a turret. Sliders set flywheel command, hood position, distance, robot pose and motion, and ball properties; the page simulates the ball in 3D with quadratic air drag and backspin lift, shows it as a side view (height vs range) or an orbitable 3D view, can model the robot's drivetrain before release, solves the shoot-on-the-move lead angle, and reports air time, height and sideways miss at the goal and whether the shot lands inside the goal window. A play button animates the robot and the ball.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -13,6 +13,7 @@
 :root[data-theme=dark]{color-scheme:dark;--bg:#0b1726;--ink:#e8f0f8;--mute:#93a6bc;--sky:#2a7fb0;--line:#22364d;--panel:#102036;--ok:#5fd39a;--bad:#ff8a7d}
 #err{display:none;background:#c2372b;color:#fff;padding:10px 16px;font:14px/1.4 system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
 .wrap{max-width:1240px;margin:0 auto;padding:0 16px}
@@ -30,7 +31,8 @@ header p{margin:6px 0 0;max-width:70ch;opacity:.92}
 </style>
 <header><div class="wrap">
 <h1>Biobuzz pollen trajectory: height vs range</h1>
-<p>Height (y-axis) against range (x-axis) for one shot, with quadratic air drag and backspin lift. Change any variable and the flight redraws; press play to watch the pollen.</p>
+<p>One shot simulated in 3D with quadratic air drag, backspin lift, the turret and the robot's motion. View it as height vs range or orbit it in 3D. Change any variable and the flight redraws; press play to watch the robot and the pollen.</p>
+<p><a href="docs/math.pdf" style="color:#fff;font-weight:600">Read the math writeup (PDF) →</a></p>
 </div></header>
 
 <style>
@@ -38,22 +40,37 @@ header p{margin:6px 0 0;max-width:70ch;opacity:.92}
 @media(max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
 .plot{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
 #cv{width:100%;height:clamp(260px,42vw,440px);display:block}
+#cv.orbit{touch-action:none;cursor:grab}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
 button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff}
 button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.out{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-bottom:10px}
+.ctl>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lab{font-size:13px;color:var(--mute)}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{min-height:36px;border:0;border-radius:0;padding:0 12px;font-size:14px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--acc);color:#fff}
+#kinbar{margin:0 0 10px}
+#kinbar button{min-height:36px;font-size:14px;padding:0 12px}
+#kinbar label{font-size:14px;display:flex;align-items:center;gap:6px}
+#kinbar input{accent-color:var(--acc);width:18px;height:18px}
+.out{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-content:start}
 .out div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
 .out b{display:block;font:600 28px Outfit,sans-serif}
 .out span{color:var(--mute);font-size:14px}
 .verdict{grid-column:1/-1}
 .hit b{color:var(--ok)}.miss b{color:var(--bad)}
 .note{color:var(--mute);font-size:13px;margin:8px 0 0}
+.note a{color:var(--ink)}
 </style>
 <main class="wrap">
 <section class="stage">
   <div class="plot">
-    <canvas id="cv" aria-label="Ball trajectory, side view"></canvas>
+    <div class="ctl" id="ctl"></div>
+    <div class="bar" id="kinbar"></div>
+    <canvas id="cv" aria-label="Ball trajectory"></canvas>
     <div class="bar">
       <button class="go" id="play">Play</button>
       <button id="reset">Reset values</button>
@@ -67,131 +84,389 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-of
 <style>
 .groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px;padding-bottom:28px}
 fieldset{border:1px solid var(--line);border-radius:10px;padding:12px 14px 6px;margin:0}
+fieldset[hidden]{display:none}
 legend{font:600 17px Outfit,sans-serif;padding:0 6px}
-.row{display:grid;grid-template-columns:minmax(0,1fr) 88px;gap:4px 10px;align-items:center;margin-bottom:10px}
+.blurb{color:var(--mute);font-size:13px;line-height:1.45;margin:0 0 12px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:4px 10px;align-items:center;margin-bottom:10px}
+.row.dim{opacity:.45}
 .row label{font-size:14px;grid-column:1/-1}
 .row input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .row input[type=number]{font:16px Inter,sans-serif;width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 </style>
 <section class="groups" id="groups"></section>
-<p class="note" style="padding-bottom:28px">Exit speed and launch angle use the linear maps you said hold for your shooter. The default map numbers are made-up placeholders chosen so the default shot scores; calibrate them from a couple of static shots.</p>
+<p class="note" style="padding-bottom:28px"><a href="docs/math.pdf">Math writeup (PDF)</a>: the equations behind the ball flight, the turret and lead solve, and the drive model.</p>
 </main>
 
 <script>
 {
+// ---------- parameters: [group title, mode ('' | 'simple' | 'kin'), blurb, rows] ----------
+// row: [key, label, min, max, step, default, unit]
 const P=[
- ['Shot',[
+ ['Shot','','What the driver commands for this shot. Flywheel command and hood position are raw shooter inputs that the calibration maps turn into exit speed and launch angle. Distance runs from the robot\'s starting centre to the goal plane.',[
   ['F','Flywheel command',0,2600,1,1400,''],
   ['h','Hood position',0,1,0.01,0.4,''],
-  ['d','Distance to goal',0,160,1,60,'in'],
-  ['vr','Robot speed toward goal',-120,120,1,0,'in/s']]],
- ['Shooter calibration (linear maps)',[
-  ['aF','Exit speed per flywheel unit',0,0.4,0.001,0.164,'in/s'],
+  ['d','Distance to goal',0,160,1,60,'in']]],
+ ['Shooter calibration (linear maps)','','Exit speed = aF × flywheel + bF; launch angle = θ0 + θ1 × hood, in degrees above horizontal. The defaults are made-up placeholders chosen so the default shot scores; calibrate them from a few static shots.',[
+  ['aF','Exit speed per flywheel unit',0,0.4,0.001,0.164,'in/s per unit'],
   ['bF','Exit speed offset',-200,200,1,0,'in/s'],
   ['th0','Launch angle at hood 0',0,90,0.5,65,'deg'],
   ['th1','Launch angle change, hood 0 to 1',-90,90,0.5,-30,'deg']]],
- ['Goal and launch',[
+ ['Goal and launch','','The ball leaves the turret at the launch height. The goal window is a rectangle in the goal plane, centred straight ahead of the start point at the aim height: ± the vertical tolerance tall and the goal width wide (default 10 in).',[
   ['z0','Launch height',0,40,0.5,12,'in'],
   ['zg','Goal aim height',0,90,0.5,53.5,'in'],
-  ['w','Vertical tolerance (±)',0,12,0.1,3.8,'in']]],
- ['Ball',[
+  ['w','Vertical tolerance (±)',0,12,0.1,3.8,'in'],
+  ['gw','Goal width',0,40,0.5,10,'in']]],
+ ['Ball','','Sets the air drag, ½ρ·Cd·A·|v|² against the motion, with A from the diameter. Backspin lift cancels a constant fraction of gravity during the flight (0 = no lift).',[
   ['Cd','Drag coefficient',0,1.2,0.01,0.43,''],
   ['D','Diameter',1,6,0.01,2.86,'in'],
   ['m','Mass',0.01,0.3,0.001,0.055,'lb'],
-  ['L','Backspin lift (fraction of gravity)',0,0.5,0.01,0,'']]]
+  ['L','Backspin lift (fraction of gravity)',0,0.5,0.01,0,'']]],
+ ['Turret and robot pose','','Heading is the robot\'s facing in degrees, counter-clockwise from the goal line (0 = facing the goal, + = turned left). The turret sits at (forward, left) inches from the robot centre in the robot\'s own frame. The yaw offset is added to point-at-goal and only applies in Manual aim.',[
+  ['hd','Robot heading',-180,180,1,0,'deg'],
+  ['tx','Turret offset forward',-10,10,0.01,-1.96,'in'],
+  ['ty','Turret offset left',-10,10,0.01,0,'in'],
+  ['ya','Manual yaw offset (+ = left)',-30,30,0.1,0,'deg']]],
+ ['Robot motion: simple','simple','The robot\'s velocity at release, held constant, in the field frame: toward the goal, sideways (+ = left) and spin (+ = counter-clockwise). The ball inherits it plus the turret\'s spin velocity. Used only in Simple motion.',[
+  ['vr','Robot speed toward goal',-120,120,1,0,'in/s'],
+  ['vl','Robot speed to the left',-120,120,1,0,'in/s'],
+  ['om','Robot spin rate',-9,9,0.01,0,'rad/s']]],
+ ['Robot motion: kinematic','kin','The robot starts at the origin with these body-frame velocities (forward, left, spin) and holds the drive inputs (−1 to 1) for the release delay, then shoots from wherever the drive model takes it. If |uf|+|us|+|ut| > 1 the inputs are scaled down together (mecanum saturation). Used only in Kinematic mode.',[
+  ['vf0','Initial forward speed',-100,100,1,0,'in/s'],
+  ['vs0','Initial left speed',-80,80,1,0,'in/s'],
+  ['w0','Initial spin rate',-9,9,0.01,0,'rad/s'],
+  ['uf','Drive input forward',-1,1,0.01,0,''],
+  ['us','Drive input strafe (+ = left)',-1,1,0.01,0,''],
+  ['ut','Drive input turn (+ = CCW)',-1,1,0.01,0,''],
+  ['tau','Release delay',0,1,0.01,0.3,'s']]],
+ ['Drive model','kin','On each axis the velocity relaxes toward input × top speed at a rate of error / (b + 2a·|error|): linear plus quadratic damping. Accel coefficients apply at full input and brake coefficients at zero input or when reversing, blended by |input|. Defaults come from the team\'s SOTM tuning. Used only in Kinematic mode.',[
+  ['vmf','Top speed forward',0,200,0.5,97,'in/s'],
+  ['vms','Top speed strafe',0,200,0.5,77,'in/s'],
+  ['vmt','Top turn rate',0,20,0.01,8.61,'rad/s'],
+  ['abf','Accel b, forward',0,1,0.001,0.36,'s'],
+  ['abs','Accel b, strafe',0,1,0.001,0.39,'s'],
+  ['abt','Accel b, turn',0,1,0.001,0.15,'s'],
+  ['aaf','Accel a, forward',0,0.02,0.0000001,0,'s²/in'],
+  ['aas','Accel a, strafe',0,0.02,0.0000001,0,'s²/in'],
+  ['aat','Accel a, turn',0,0.02,0.0000001,0,'s²/rad'],
+  ['bbf','Brake b, forward',0,0.5,0.00001,0.10575,'s'],
+  ['bbs','Brake b, strafe',0,0.5,0.00001,0.07354,'s'],
+  ['bbt','Brake b, turn',0,0.5,0.00001,0.05442,'s'],
+  ['baf','Brake a, forward',0,0.02,0.0000001,0.0016145,'s²/in'],
+  ['bas','Brake a, strafe',0,0.02,0.0000001,0.0016202,'s²/in'],
+  ['bat','Brake a, turn',0,0.02,0.0000001,0.0052686,'s²/rad']]]
 ];
-const defs={};P.forEach(g=>g[1].forEach(r=>defs[r[0]]=r[5]));
-let V={...defs};
-try{const s=JSON.parse(localStorage.getItem('shotsim')||'null');if(s)for(const k in defs)if(typeof s[k]==='number')V[k]=s[k]}catch(e){}
-const G=document.getElementById('groups');
-G.innerHTML=P.map(([t,rows])=>`<fieldset><legend>${t}</legend>${rows.map(([k,l,a,b,s,,u])=>
- `<div class="row"><label for="r_${k}">${l}${u?' ('+u+')':''}</label><input type="range" id="r_${k}" data-k="${k}" min="${a}" max="${b}" step="${s}"><input type="number" id="n_${k}" data-k="${k}" step="${s}" aria-label="${l}"></div>`).join('')}</fieldset>`).join('');
-function sync(){for(const k in V){document.getElementById('r_'+k).value=V[k];document.getElementById('n_'+k).value=V[k]}}
-G.addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;const x=parseFloat(e.target.value);if(!isFinite(x))return;V[k]=x;
- (e.target.type==='range'?document.getElementById('n_'+k):document.getElementById('r_'+k)).value=x;
- try{localStorage.setItem('shotsim',JSON.stringify(V))}catch(err){} sim();draw()});
+// segmented toggles: [key, label, options]
+const SEG=[
+ ['view','View',[['2d','2D: height vs range'],['3d','3D: with turret']]],
+ ['aim','Aim',[['lead','Lead (auto)'],['point','Point at goal'],['manual','Manual']]],
+ ['motion','Robot motion',[['simple','Simple'],['kin','Kinematic model']]]
+];
+const PRESETS=[
+ ['Accelerating from rest',()=>({vf0:0,vs0:0,w0:0,uf:1,us:0,ut:0})],
+ ['Braking from top speed',()=>({vf0:V.vmf,vs0:0,w0:0,uf:0,us:0,ut:0})],
+ ['Cruising at top speed',()=>({vf0:V.vmf,vs0:0,w0:0,uf:1,us:0,ut:0})],
+ ['Spinning',()=>({vf0:0,vs0:0,w0:4,uf:0,us:0,ut:1})]
+];
+const defs={},lim={};P.forEach(g=>g[3].forEach(r=>{defs[r[0]]=r[5];lim[r[0]]=[r[2],r[3]]}));
+const clampV=(k,x)=>Math.max(lim[k][0],Math.min(lim[k][1],x));
+const tdefs={view:'2d',aim:'lead',motion:'simple',rot:true};
+let V={...defs},M={...tdefs};
+try{const s=JSON.parse(localStorage.getItem('shotsim')||'null');if(s)for(const k in defs)if(typeof s[k]==='number'&&isFinite(s[k]))V[k]=clampV(k,s[k])}catch(e){}
+try{const s=JSON.parse(localStorage.getItem('shotsim_modes')||'null');if(s)for(const k in tdefs)if(typeof s[k]===typeof tdefs[k])M[k]=s[k]}catch(e){}
+function save(){try{localStorage.setItem('shotsim',JSON.stringify(V));localStorage.setItem('shotsim_modes',JSON.stringify(M))}catch(e){}}
 
-const g=386.09; let S=null, anim=null, tA=null;
-function sim(){
- const th=(V.th0+V.th1*V.h)*Math.PI/180, v=V.aF*V.F+V.bF;
- const r=0.0127*V.D, A=Math.PI*r*r, mk=V.m*0.4536;
- const k=1.225*V.Cd*A/(2*mk)/39.37, ge=g*(1-V.L);
- let x=0,z=V.z0,vx=v*Math.cos(th)+V.vr,vz=v*Math.sin(th),t=0;const dt=0.001,pts=[[0,0,z]];
- const f=(vx,vz)=>{const s=Math.hypot(vx,vz);return[-k*s*vx,-ge-k*s*vz]};
- let T=null,Zg=null,apex=z,ang=null;
- while(t<3&&z>-5&&x<V.d+80){
-  const a1=f(vx,vz),a2=f(vx+dt/2*a1[0],vz+dt/2*a1[1]),a3=f(vx+dt/2*a2[0],vz+dt/2*a2[1]),a4=f(vx+dt*a3[0],vz+dt*a3[1]);
-  const k1=[vx,vz],k2=[vx+dt/2*a1[0],vz+dt/2*a1[1]],k3=[vx+dt/2*a2[0],vz+dt/2*a2[1]],k4=[vx+dt*a3[0],vz+dt*a3[1]];
-  const nx=x+dt/6*(k1[0]+2*k2[0]+2*k3[0]+k4[0]),nz=z+dt/6*(k1[1]+2*k2[1]+2*k3[1]+k4[1]);
-  vx+=dt/6*(a1[0]+2*a2[0]+2*a3[0]+a4[0]);vz+=dt/6*(a1[1]+2*a2[1]+2*a3[1]+a4[1]);
-  if(T===null&&x<V.d&&nx>=V.d){const q=(V.d-x)/(nx-x);T=t+q*dt;Zg=z+q*(nz-z);ang=Math.atan2(-vz,vx)*180/Math.PI}
-  x=nx;z=nz;t+=dt;apex=Math.max(apex,z);pts.push([t,x,z]);
+// ---------- controls ----------
+const G=document.getElementById('groups');
+G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>${t}</legend><p class="blurb">${blurb}</p>${rows.map(([k,l,a,b,s,,u])=>
+ `<div class="row" id="row_${k}"><label for="r_${k}">${l}${u?' ('+u+')':''}</label><input type="range" id="r_${k}" data-k="${k}" min="${a}" max="${b}" step="${s}"><input type="number" id="n_${k}" data-k="${k}" step="${s}" aria-label="${l}"></div>`).join('')}</fieldset>`).join('');
+const CT=document.getElementById('ctl');
+CT.innerHTML=SEG.map(([k,l,opts])=>`<div><span class="lab">${l}</span><span class="seg" role="group" aria-label="${l}">${opts.map(([v,t])=>`<button type="button" data-seg="${k}" data-v="${v}">${t}</button>`).join('')}</span></div>`).join('');
+const KB=document.getElementById('kinbar');
+KB.innerHTML='<span class="lab">Presets</span>'+PRESETS.map(([t],i)=>`<button type="button" data-pre="${i}">${t}</button>`).join('')+'<label><input type="checkbox" id="rot"> rotating frame</label>';
+const rotBox=document.getElementById('rot');
+function sync(){
+ for(const k in V){document.getElementById('r_'+k).value=V[k];document.getElementById('n_'+k).value=V[k]}
+ CT.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',M[b.dataset.seg]===b.dataset.v?'true':'false'));
+ G.querySelectorAll('fieldset').forEach(f=>{const m=f.dataset.mode;f.hidden=!!m&&m!==M.motion});
+ document.getElementById('row_ya').classList.toggle('dim',M.aim!=='manual');
+ KB.hidden=M.motion!=='kin';rotBox.checked=M.rot;
+ cv.classList.toggle('orbit',M.view==='3d');
+ cv.setAttribute('aria-label',M.view==='3d'?'Ball trajectory, 3D view (drag to orbit)':'Ball trajectory, side view');
+}
+function changed(){save();stop();sim();draw()}
+G.addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;const x=parseFloat(e.target.value);if(!isFinite(x))return;V[k]=clampV(k,x);
+ (e.target.type==='range'?document.getElementById('n_'+k):document.getElementById('r_'+k)).value=V[k];changed()});
+G.addEventListener('change',e=>{const k=e.target.dataset.k;if(k&&k in V){document.getElementById('r_'+k).value=V[k];document.getElementById('n_'+k).value=V[k]}});
+CT.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;M[b.dataset.seg]=b.dataset.v;sync();changed()});
+KB.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;Object.assign(V,PRESETS[+b.dataset.pre][1]());sync();changed()});
+rotBox.addEventListener('change',()=>{M.rot=rotBox.checked;changed()});
+
+// ---------- robot motion before release ----------
+const g=386.09,DT=0.001,D2R=Math.PI/180;
+const wrap=a=>{a=(a+180)%360;if(a<0)a+=360;return a-180};
+function simpleRobot(){const h=V.hd*D2R;return{x:0,y:0,h,vx:V.vr,vy:V.vl,om:V.om,tau:0,path:[[0,0,0,h]]}}
+// per-axis drive acceleration (the motor-model part), for axis j with input u and velocity v
+function axisAccel(j,u,v){
+ const ax=['f','s','t'][j],e=v-u*V['vm'+ax];
+ if(Math.abs(e)<1e-9)return 0;
+ const fr=u*v<0?0:Math.abs(u),A=V['ba'+ax]+(V['aa'+ax]-V['ba'+ax])*fr,B=V['bb'+ax]+(V['ab'+ax]-V['bb'+ax])*fr;
+ if(B<1e-9)return A>1e-12?-Math.sign(e)/(2*A):-e/DT;
+ return -e/(B+2*A*Math.abs(e));
+}
+function kinRobot(){
+ let u=[V.uf,V.us,V.ut];const su=Math.abs(u[0])+Math.abs(u[1])+Math.abs(u[2]);if(su>1)u=u.map(x=>x/su);
+ const vm=[V.vmf,V.vms,V.vmt];
+ let v=[V.vf0,V.vs0,V.w0],x=0,y=0,h=V.hd*D2R;const path=[[0,x,y,h]],n=Math.round(V.tau/DT);
+ for(let i=1;i<=n;i++){
+  const nv=v.map((vi,j)=>{const tgt=u[j]*vm[j];let w=vi+axisAccel(j,u[j],vi)*DT;if((w-tgt)*(vi-tgt)<0)w=tgt;return w});
+  if(M.rot){nv[0]+=v[2]*v[1]*DT;nv[1]-=v[2]*v[0]*DT}
+  v=nv;const c=Math.cos(h),s=Math.sin(h);
+  x+=(c*v[0]-s*v[1])*DT;y+=(s*v[0]+c*v[1])*DT;h+=v[2]*DT;path.push([i*DT,x,y,h]);
  }
- const vx0=v*Math.cos(th)+V.vr;
- S={v,th:th*180/Math.PI,pts,T,Zg,apex,ang,vx0};
+ const c=Math.cos(h),s=Math.sin(h);
+ return{x,y,h,vx:c*v[0]-s*v[1],vy:s*v[0]+c*v[1],om:v[2],tau:n*DT,path,vb:v};
+}
+
+// ---------- ball flight (3D, RK4) ----------
+function fly(p,u,k,ge,rec){
+ const der=s=>{const sp=Math.sqrt(s[3]*s[3]+s[4]*s[4]+s[5]*s[5]);return[s[3],s[4],s[5],-k*sp*s[3],-k*sp*s[4],-ge-k*sp*s[5]]};
+ const add=(s,d,h)=>s.map((x,i)=>x+h*d[i]);
+ let s=[p[0],p[1],p[2],u[0],u[1],u[2]],t=0,apex=s[2];const pts=[[0,s[0],s[1],s[2]]],o={pts,T:null,Y:null,Z:null,ang:null,landed:false,landX:null,past:p[0]>=V.d};
+ while(t<3&&s[0]<V.d+80){
+  const k1=der(s),k2=der(add(s,k1,DT/2)),k3=der(add(s,k2,DT/2)),k4=der(add(s,k3,DT));
+  const n=s.map((x,i)=>x+DT/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+  // fraction of this step at which the ball reaches the floor (1 = not this step)
+  const ql=n[2]<=0&&s[5]<=0?s[2]/Math.max(s[2]-n[2],1e-12):(n[2]<=0?0:1);
+  if(o.T===null&&s[0]<V.d&&n[0]>=V.d){const q=(V.d-s[0])/(n[0]-s[0]);
+   if(q<=ql){o.T=t+q*DT;o.Y=s[1]+q*(n[1]-s[1]);o.Z=s[2]+q*(n[2]-s[2]);
+    o.ang=Math.atan2(-n[5],Math.hypot(n[3],n[4]))/D2R;if(!rec)return o}}
+  if(n[2]<=0){const q=Math.max(0,Math.min(1,ql));o.landed=o.T===null;o.landX=s[0]+q*(n[0]-s[0]);
+   if(rec)pts.push([t+q*DT,o.landX,s[1]+q*(n[1]-s[1]),0]);break}
+  s=n;t+=DT;apex=Math.max(apex,s[2]);if(rec)pts.push([t,s[0],s[1],s[2]]);
+ }
+ o.apex=apex;return o;
+}
+// lead: secant on world yaw so the ball crosses the goal plane at y = 0.
+// Every iterate is evaluated; the one with the smallest |Y| that reaches the plane is kept.
+function solveLead(phi0,yAt,dist){
+ let best=null;
+ const ev=ph=>{const y=yAt(ph);if(y!==null&&(best===null||Math.abs(y)<Math.abs(best.y)))best={phi:ph,y};return y};
+ const cl=x=>Math.max(phi0-1.2,Math.min(phi0+1.2,x));
+ let a=phi0,fa=ev(a);if(fa===null)return{phi:phi0,ok:false};
+ let b=cl(a-fa/Math.max(10,dist));
+ for(let i=0;i<14&&Math.abs(best.y)>=0.01;i++){
+  const fb=ev(b);
+  if(fb===null){const m=(a+b)/2;if(Math.abs(m-b)<1e-9)break;b=m;continue}
+  if(Math.abs(fb)<0.01||fb===fa||b===a)break;
+  const nb=cl(b-fb*(b-a)/(fb-fa));a=b;fa=fb;b=nb;
+ }
+ return{phi:best.phi,ok:Math.abs(best.y)<0.5};
+}
+let S=null,anim=null,tA=null;
+function sim(){
+ const th=(V.th0+V.th1*V.h)*D2R,v=V.aF*V.F+V.bF;
+ const r=0.0127*V.D,A=Math.PI*r*r,mk=V.m*0.4536;
+ const k=1.225*V.Cd*A/(2*mk)/39.37,ge=g*(1-V.L);
+ const R=M.motion==='kin'?kinRobot():simpleRobot();
+ const c=Math.cos(R.h),s=Math.sin(R.h),rt=[c*V.tx-s*V.ty,s*V.tx+c*V.ty];
+ const p=[R.x+rt[0],R.y+rt[1],V.z0],vb=[R.vx-R.om*rt[1],R.vy+R.om*rt[0]];
+ const launch=phi=>[v*Math.cos(th)*Math.cos(phi)+vb[0],v*Math.cos(th)*Math.sin(phi)+vb[1],v*Math.sin(th)];
+ const phiPt=Math.atan2(-p[1],V.d-p[0]);
+ let phi=phiPt,lead=null;
+ if(M.aim==='manual')phi+=V.ya*D2R;
+ else if(M.aim==='lead'){lead=solveLead(phiPt,f=>fly(p,launch(f),k,ge,false).Y,V.d-p[0]);phi=lead.phi}
+ const F=fly(p,launch(phi),k,ge,true);
+ S={v,th:th/D2R,phi,phiPt,lead,R,p,rt,dir:[Math.cos(th)*Math.cos(phi),Math.cos(th)*Math.sin(phi),Math.sin(th)],...F};
  out();
 }
+
+// ---------- outputs ----------
 const O=document.getElementById('out');
+// format after rounding so that a value that rounds to zero never prints as -0.0
+const f=(x,n=2)=>{if(x==null||!isFinite(x))return'—';const t=x.toFixed(n);return parseFloat(t)===0?t.replace('-',''):t};
+const sg=(x,n)=>{if(x==null)return'—';const t=f(x,n);return t[0]==='-'||parseFloat(t)===0?t:'+'+t};
 function out(){
- const f=(x,n=2)=>x==null||!isFinite(x)?'—':x.toFixed(n);
- const miss=S.Zg==null?null:S.Zg-V.zg, hit=miss!=null&&Math.abs(miss)<=V.w;
- const verdict=S.T==null?'Never reaches the goal':hit?'Scores':(miss>0?'Too high':'Too low');
+ const dz=S.Z==null?null:S.Z-V.zg,dy=S.Y,hw=V.gw/2;
+ const hit=dz!=null&&Math.abs(dz)<=V.w&&Math.abs(dy)<=hw;
+ let verdict='Never reaches the goal',vsub='3 s flight cap reached, or moving away from the goal plane';
+ if(S.past){verdict='Robot is past the goal plane';vsub='launch point x = '+f(S.p[0],1)+' in is at or beyond the goal at '+f(V.d,1)+' in'}
+ else if(S.landed){verdict='Lands short';vsub='hits the floor at x = '+f(S.landX,1)+' in, before the goal at '+f(V.d,1)+' in'}
+ if(S.T!=null){
+  const rz=Math.abs(dz)/Math.max(V.w,1e-9),ry=Math.abs(dy)/Math.max(hw,1e-9);
+  verdict=hit?'Scores':(rz>1&&(ry<=1||rz>=ry))?(dz>0?'Too high':'Too low'):(dy>0?'Misses left':'Misses right');
+ }
+ const ah=f(Math.abs(dz),1),ay=f(Math.abs(dy),1);
+ const hiTxt=dz==null?'':parseFloat(ah)===0?'at aim height':ah+' in '+(dz>0?'high':'low'),sdTxt=dy==null?'':parseFloat(ay)===0?'on centre':ay+' in '+(dy>0?'left':'right')+' of centre';
+ const R=S.R,spd=Math.hypot(R.vx,R.vy);
+ const where=M.motion==='kin'?`after ${f(R.tau,2)} s, at (${f(R.x,1)}, ${f(R.y,1)}) in`:`spin ${f(R.om,2)} rad/s`;
  O.innerHTML=`
- <div class="verdict ${hit?'hit':'miss'}"><span>Result at ${f(V.d,0)} in</span><b>${verdict}</b><span>${miss==null?'':(miss>=0?'+':'')+f(miss,1)+' in from aim height, window ±'+f(V.w,1)+' in'}</span></div>
- <div><span>Air time to goal</span><b>${f(S.T,3)} s</b><span>quadratic drag</span></div>
- <div><span>Height at goal</span><b>${f(S.Zg,1)} in</b><span>aim ${f(V.zg,1)} in</span></div>
+ <div class="verdict ${hit?'hit':'miss'}"><span>Result at ${f(V.d,0)} in</span><b>${verdict}</b><span>${dz==null?vsub:hiTxt+', '+sdTxt+'; window ±'+f(V.w,1)+' × ±'+f(hw,1)+' in'}</span></div>
+ <div><span>Air time to goal</span><b>${f(S.T,3)} s</b><span>from release</span></div>
+ <div><span>Height at goal</span><b>${f(S.Z,1)} in</b><span>aim ${f(V.zg,1)} in</span></div>
+ <div><span>Sideways miss at goal</span><b>${sg(dy,1)} in</b><span>+ = left of centre</span></div>
+ <div><span>Turret yaw vs robot</span><b>${f(wrap((S.phi-R.h)/D2R),1)}°</b><span>world yaw ${f(wrap(S.phi/D2R),1)}°</span></div>
+ ${S.lead&&!S.lead.ok?`<div><span>Lead angle</span><b>no solution</b><span>${S.landed?'lands short':'shot can\'t cancel the robot\'s sideways speed'}</span></div>`:`<div><span>Lead angle</span><b>${sg(wrap((S.phi-S.phiPt)/D2R),2)}°</b><span>vs pointing at goal</span></div>`}
+ <div><span>Robot speed at release</span><b>${f(spd,0)} in/s</b><span>${where}</span></div>
  <div><span>Exit speed</span><b>${f(S.v,0)} in/s</b><span>${f(S.v*0.0254,2)} m/s</span></div>
  <div><span>Launch angle</span><b>${f(S.th,1)}°</b><span>from hood ${f(V.h,2)}</span></div>
  <div><span>Apex height</span><b>${f(S.apex,1)} in</b><span>highest point</span></div>
- <div><span>Entry angle</span><b>${f(S.ang,1)}°</b><span>below horizontal at goal</span></div>
- <div><span>Horizontal speed at launch</span><b>${f(S.vx0,0)} in/s</b><span>includes robot speed</span></div>`;
+ <div><span>Entry angle</span><b>${f(S.ang,1)}°</b><span>below horizontal at goal</span></div>`;
 }
 
+// ---------- drawing helpers ----------
 const cv=document.getElementById('cv'),cx=cv.getContext('2d');
+function colors(){const css=getComputedStyle(document.documentElement),c=k=>css.getPropertyValue(k).trim();
+ return{ink:c('--ink'),mute:c('--mute'),line:c('--line'),acc:c('--acc'),sky:c('--sky'),bg:c('--bg'),panel:c('--panel')}}
+// robot pose and ball sample at animation time tA (null = static: robot at release, no ball)
+function frame(){
+ const R=S.R,last=R.path[R.path.length-1];
+ if(tA==null)return{pose:last,ball:null};
+ if(tA<R.tau)return{pose:R.path[Math.min(R.path.length-1,Math.round(tA/DT))],ball:null};
+ return{pose:last,ball:S.pts[Math.min(S.pts.length-1,Math.round((tA-R.tau)/DT))]};
+}
+const corners=(x,y,h)=>[[7,6.25],[7,-6.25],[-7,-6.25],[-7,6.25]].map(([a,b])=>[x+Math.cos(h)*a-Math.sin(h)*b,y+Math.sin(h)*a+Math.cos(h)*b]);
+function ballDot(X,Y,rad,col,t){cx.fillStyle='#ffd21f';cx.strokeStyle=col.ink;cx.lineWidth=1.5;cx.beginPath();cx.arc(X,Y,rad,0,7);cx.fill();cx.stroke();
+ cx.fillStyle=col.ink;cx.fillText('t = '+t.toFixed(3)+' s',X+10,Y-8)}
+
+// ---------- 2D side view ----------
+function draw2d(W,H,col){
+ const {pose,ball}=frame(),R=S.R;
+ const pxs=R.path.map(q=>q[1]),minX=Math.min(0,S.p[0],...pxs),maxX=Math.max(...pxs);
+ const step=V.d*1.25>120?24:12;
+ const x0=minX>=-8?0:Math.floor((minX-8)/step)*step;
+ const xmax=Math.max(V.d*1.25,40,maxX+20),zmax=Math.max(V.zg+V.w+10,S.apex+8,40);
+ const L=40,B=26,sc=Math.min((W-L-10)/(xmax-x0),(H-B-10)/zmax);
+ const X=x=>L+(x-x0)*sc,Z=z=>H-B-z*sc;
+ cx.strokeStyle=col.line;cx.fillStyle=col.mute;
+ for(let x=x0;x<=xmax;x+=step){cx.beginPath();cx.moveTo(X(x),Z(0));cx.lineTo(X(x),Z(zmax));cx.stroke();cx.fillText(x,X(x)-6,H-8)}
+ for(let z=0;z<=zmax;z+=12){cx.beginPath();cx.moveTo(X(x0),Z(z));cx.lineTo(X(xmax),Z(z));cx.stroke();cx.fillText(z,6,Z(z)+4)}
+ cx.strokeStyle=col.ink;cx.lineWidth=2;cx.beginPath();cx.moveTo(X(x0),Z(0));cx.lineTo(X(xmax),Z(0));cx.stroke();
+ const top=Math.max(2,V.z0-2),half=h=>7*Math.abs(Math.cos(h))+6.25*Math.abs(Math.sin(h));
+ // start ghost and path (only when the robot moved)
+ const st=R.path[0];
+ if(R.path.length>1){
+  cx.save();cx.globalAlpha=.5;cx.strokeStyle=col.mute;cx.setLineDash([4,3]);cx.lineWidth=1.5;
+  cx.strokeRect(X(st[1]-half(st[3])),Z(top),2*half(st[3])*sc,top*sc);
+  cx.beginPath();R.path.forEach((q,i)=>i?cx.lineTo(X(q[1]),Z(0)-4):cx.moveTo(X(q[1]),Z(0)-4));cx.stroke();cx.restore();
+ }
+ // robot
+ cx.fillStyle=col.ink;cx.fillRect(X(pose[1]-half(pose[3])),Z(top),2*half(pose[3])*sc,top*sc);
+ cx.fillStyle=col.mute;cx.fillText('robot',X(pose[1])+4,Z(V.z0)-6);
+ // goal window
+ cx.strokeStyle=col.sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zg-V.w));cx.lineTo(X(V.d),Z(V.zg+V.w));cx.stroke();
+ cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zg-V.w));cx.stroke();cx.setLineDash([]);
+ cx.fillStyle=col.mute;cx.fillText('goal window',X(V.d)+8,Z(V.zg+V.w)-4);
+ cx.textAlign='right';cx.fillText('range (in)',X(xmax),Z(0)-8);
+ if(S.Y!=null)cx.fillText('side view · sideways miss '+sg(S.Y,1)+' in',X(xmax),14);
+ cx.textAlign='left';cx.fillText('height (in)',L+6,14);
+ // trajectory
+ cx.save();cx.beginPath();cx.rect(X(x0)-1,Z(zmax),X(xmax)-X(x0)+2,Z(0)-Z(zmax));cx.clip();
+ cx.strokeStyle=col.acc;cx.lineWidth=3;cx.beginPath();
+ S.pts.forEach(([t,x,y,z],i)=>{if(z<0&&i>0)return;i?cx.lineTo(X(x),Z(z)):cx.moveTo(X(x),Z(z))});cx.stroke();
+ cx.restore();
+ if(S.Z!=null){cx.fillStyle=col.acc;cx.beginPath();cx.arc(X(V.d),Z(S.Z),5,0,7);cx.fill()}
+ if(ball)ballDot(X(ball[1]),Z(ball[3]),Math.max(4,V.D/2*sc),col,ball[0]);
+}
+
+// ---------- 3D view ----------
+const C0={az:-128,el:22,zoom:1};let C={...C0};
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],nrm=a=>{const l=Math.hypot(a[0],a[1],a[2]);return[a[0]/l,a[1]/l,a[2]/l]};
+function camera(W,H,ctr,dist){
+ const az=C.az*D2R,el=C.el*D2R,Rr=dist*C.zoom;
+ const pos=[ctr[0]+Rr*Math.cos(el)*Math.cos(az),ctr[1]+Rr*Math.cos(el)*Math.sin(az),ctr[2]+Rr*Math.sin(el)];
+ const f=nrm(sub(ctr,pos)),rt=nrm(cross(f,[0,0,1])),up=cross(rt,f),fp=H/2/Math.tan(15*D2R);
+ return p=>{const q=sub(p,pos),zc=dot(q,f);return zc<1?null:[W/2+fp*dot(q,rt)/zc,H/2-fp*dot(q,up)/zc,zc,fp/zc]};
+}
+function poly(Pj,pts,close){let on=false;cx.beginPath();
+ pts.forEach(p=>{const s=Pj(p);if(!s){on=false;return}on?cx.lineTo(s[0],s[1]):cx.moveTo(s[0],s[1]);on=true});if(close)cx.closePath()}
+function label(Pj,p,t,col,align){const s=Pj(p);if(!s)return;t=String(t);
+ const w=cx.measureText(t).width,x=s[0]-(align==='center'?w/2:align==='right'?w:0);
+ cx.fillStyle=col;cx.fillText(t,Math.max(4,Math.min(cv.clientWidth-w-4,x)),Math.max(12,Math.min(cv.clientHeight-4,s[1])))}
+function box3(Pj,pose,top,col,ghost){
+ const cs=corners(pose[1],pose[2],pose[3]),b=cs.map(c=>[c[0],c[1],0]),t=cs.map(c=>[c[0],c[1],top]);
+ if(ghost){cx.save();cx.globalAlpha=.55;cx.strokeStyle=col.mute;cx.setLineDash([4,3]);cx.lineWidth=1.2;
+  poly(Pj,b,true);cx.stroke();poly(Pj,t,true);cx.stroke();
+  for(let i=0;i<4;i++){poly(Pj,[b[i],t[i]]);cx.stroke()}cx.restore();return}
+ const faces=[0,1,2,3].map(i=>[b[i],b[(i+1)%4],t[(i+1)%4],t[i]]);faces.push(t);
+ const depth=f=>{let z=0;for(const p of f){const s=Pj(p);if(!s)return-1;z+=s[2]}return z/f.length};
+ faces.map((f,i)=>[depth(f),f,i]).filter(a=>a[0]>0).sort((a,b)=>b[0]-a[0]).forEach(([,f,i])=>{
+  poly(Pj,f,true);cx.fillStyle=i===4?col.ink:col.mute;cx.fill();cx.strokeStyle=col.bg;cx.lineWidth=1;cx.stroke()});
+ // heading tick on the top face: centre to front edge
+ const c=Math.cos(pose[3]),s=Math.sin(pose[3]);
+ cx.strokeStyle=col.bg;cx.lineWidth=2;poly(Pj,[[pose[1],pose[2],top],[pose[1]+6*c,pose[2]+6*s,top]]);cx.stroke();
+}
+function draw3d(W,H,col){
+ const {pose,ball}=frame(),R=S.R;
+ const xs=R.path.map(q=>q[1]).concat([S.p[0]]),ys=R.path.map(q=>q[2]).concat(S.Y==null?[]:[S.Y]);
+ const x0=Math.min(-12,Math.floor((Math.min(...xs)-14)/12)*12),x1=Math.ceil((Math.max(V.d,...xs)+24)/12)*12;
+ const ym=Math.ceil((Math.max(36,V.gw/2+12,...ys.map(y=>Math.abs(y)+14)))/12)*12;
+ const zt=Math.max(V.zg+V.w+10,S.apex+8,40);
+ const Pj=camera(W,H,[(x0+x1)/2,0,zt*0.45],1.25*Math.hypot(x1-x0,2*ym,zt));
+ // ground grid
+ cx.strokeStyle=col.line;cx.lineWidth=1;
+ for(let x=x0;x<=x1;x+=12){poly(Pj,[[x,-ym,0],[x,ym,0]]);cx.stroke()}
+ for(let y=-ym;y<=ym;y+=12){poly(Pj,[[x0,y,0],[x1,y,0]]);cx.stroke()}
+ // axes
+ cx.strokeStyle=col.ink;cx.lineWidth=1.5;
+ poly(Pj,[[0,0,0],[x1,0,0]]);cx.stroke();poly(Pj,[[x1,-ym,0],[x1,ym,0]]);cx.stroke();poly(Pj,[[x1,ym,0],[x1,ym,zt]]);cx.stroke();
+ for(let x=24;x<x1;x+=24)label(Pj,[x,0,0],x,col.mute,'center');
+ for(let z=12;z<zt-5;z+=12){poly(Pj,[[x1,ym,z],[x1,ym-3,z]]);cx.stroke();label(Pj,[x1,ym,z],' '+z,col.mute)}
+ label(Pj,[x1,0,0],' range (in)',col.ink);label(Pj,[x1,-ym,0],' sideways (+ left)',col.ink);label(Pj,[x1,ym,zt],' height (in)',col.ink);
+ // shadow and robot path
+ cx.strokeStyle=col.mute;cx.lineWidth=1.5;cx.setLineDash([5,4]);
+ poly(Pj,S.pts.filter(q=>q[3]>=0).map(q=>[q[1],q[2],0]));cx.stroke();
+ if(R.path.length>1){cx.strokeStyle=col.ink;poly(Pj,R.path.map(q=>[q[1],q[2],0.3]));cx.stroke()}
+ cx.setLineDash([]);
+ const top=Math.max(2,V.z0-2);
+ if(R.path.length>1)box3(Pj,R.path[0],top,col,true);
+ // goal post
+ cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);poly(Pj,[[V.d,0,0],[V.d,0,V.zg-V.w]]);cx.stroke();cx.setLineDash([]);
+ // robot, turret, barrel
+ box3(Pj,pose,top,col,false);
+ const c=Math.cos(pose[3]),s=Math.sin(pose[3]),tp=[pose[1]+c*V.tx-s*V.ty,pose[2]+s*V.tx+c*V.ty];
+ const disc=[];for(let i=0;i<24;i++){const a=i/24*2*Math.PI;disc.push([tp[0]+3.2*Math.cos(a),tp[1]+3.2*Math.sin(a),top+0.05])}
+ poly(Pj,disc,true);cx.fillStyle=col.sky;cx.fill();cx.strokeStyle=col.ink;cx.lineWidth=1;cx.stroke();
+ const yawNow=S.phi-R.h+pose[3],dr=[Math.cos(S.th*D2R)*Math.cos(yawNow),Math.cos(S.th*D2R)*Math.sin(yawNow),Math.sin(S.th*D2R)];
+ cx.strokeStyle=col.acc;cx.lineWidth=4;cx.lineCap='round';poly(Pj,[[tp[0],tp[1],top],[tp[0]+8*dr[0],tp[1]+8*dr[1],V.z0+8*dr[2]]]);cx.stroke();cx.lineCap='butt';
+ // trajectory
+ cx.strokeStyle=col.acc;cx.lineWidth=3;poly(Pj,S.pts.filter((q,i)=>!i||q[3]>=0).map(q=>[q[1],q[2],q[3]]));cx.stroke();
+ // goal window
+ const hw=V.gw/2,win=[[V.d,-hw,V.zg-V.w],[V.d,hw,V.zg-V.w],[V.d,hw,V.zg+V.w],[V.d,-hw,V.zg+V.w]];
+ poly(Pj,win,true);cx.save();cx.globalAlpha=.3;cx.fillStyle=col.sky;cx.fill();cx.restore();cx.strokeStyle=col.sky;cx.lineWidth=2.5;cx.stroke();
+ label(Pj,[V.d,-hw,V.zg+V.w+3],'goal window',col.mute);
+ if(S.Z!=null){const q=Pj([V.d,S.Y,S.Z]);if(q){cx.fillStyle=col.acc;cx.strokeStyle=col.bg;cx.lineWidth=1.5;cx.beginPath();cx.arc(q[0],q[1],5,0,7);cx.fill();cx.stroke()}}
+ if(ball){const q=Pj([ball[1],ball[2],ball[3]]);if(q)ballDot(q[0],q[1],Math.max(4,V.D/2*q[3]),col,ball[0])}
+ cx.fillStyle=col.mute;cx.textAlign='right';cx.fillText('drag to orbit · wheel to zoom · double-click to reset',W-8,H-8);cx.textAlign='left';
+}
 function draw(){
  const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;
  cv.width=W*dpr;cv.height=H*dpr;cx.setTransform(dpr,0,0,dpr,0,0);
- const css=getComputedStyle(document.documentElement),ink=css.getPropertyValue('--ink'),mute=css.getPropertyValue('--mute'),line=css.getPropertyValue('--line'),acc=css.getPropertyValue('--acc').trim(),sky=css.getPropertyValue('--sky');
- const xmax=Math.max(V.d*1.25,40),zmax=Math.max(V.zg+V.w+10,S.apex+8,40);
- const L=40,B=26,sx=(W-L-10)/xmax,sz=(H-B-10)/zmax,sc=Math.min(sx,sz);
- const X=x=>L+x*sc,Z=z=>H-B-z*sc;
  cx.clearRect(0,0,W,H);cx.font='12px Inter,sans-serif';cx.lineWidth=1;
- cx.strokeStyle=line;cx.fillStyle=mute;
- const step=xmax>120?24:12;
- for(let x=0;x<=xmax;x+=step){cx.beginPath();cx.moveTo(X(x),Z(0));cx.lineTo(X(x),Z(zmax));cx.stroke();cx.fillText(x,X(x)-6,H-8)}
- for(let z=0;z<=zmax;z+=12){cx.beginPath();cx.moveTo(X(0),Z(z));cx.lineTo(X(xmax),Z(z));cx.stroke();cx.fillText(z,6,Z(z)+4)}
- cx.strokeStyle=ink;cx.lineWidth=2;cx.beginPath();cx.moveTo(X(0),Z(0));cx.lineTo(X(xmax),Z(0));cx.stroke();
- // robot
- cx.fillStyle=ink;cx.fillRect(X(-7),Z(V.z0-2),14*sc,(V.z0-2)*sc);
- cx.fillStyle=mute;cx.fillText('robot',X(0)+4,Z(V.z0)-6);
- // goal window
- cx.strokeStyle=sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zg-V.w));cx.lineTo(X(V.d),Z(V.zg+V.w));cx.stroke();
- cx.strokeStyle=mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zg-V.w));cx.stroke();cx.setLineDash([]);
- cx.fillStyle=mute;cx.fillText('goal window',X(V.d)+8,Z(V.zg+V.w)-4);
- cx.fillStyle=mute;cx.textAlign='right';cx.fillText('range (in)',X(xmax),Z(0)-8);cx.textAlign='left';cx.fillText('height (in)',L+6,14);
- // trajectory
- cx.save();cx.beginPath();cx.rect(X(0)-1,Z(zmax),X(xmax)-X(0)+2,Z(0)-Z(zmax));cx.clip();
- cx.strokeStyle=acc;cx.lineWidth=3;cx.beginPath();
- S.pts.forEach(([t,x,z],i)=>{if(z<0&&i>0)return;i?cx.lineTo(X(x),Z(z)):cx.moveTo(X(x),Z(z))});cx.stroke();
- cx.restore();
- if(S.Zg!=null){cx.fillStyle=acc;cx.beginPath();cx.arc(X(V.d),Z(S.Zg),5,0,7);cx.fill()}
- // ball
- if(tA!=null){const i=Math.min(S.pts.length-1,Math.round(tA/0.001)),p=S.pts[i];
-  cx.fillStyle='#ffd21f';cx.strokeStyle=ink;cx.lineWidth=1.5;cx.beginPath();cx.arc(X(p[1]),Z(p[2]),Math.max(4,V.D/2*sc),0,7);cx.fill();cx.stroke();
-  cx.fillStyle=ink;cx.fillText('t = '+p[0].toFixed(3)+' s',X(p[1])+10,Z(p[2])-8)}
+ const col=colors();(M.view==='3d'?draw3d:draw2d)(W,H,col);
 }
 const ro=new ResizeObserver(draw);ro.observe(cv);
 
+// ---------- orbit controls (3D only) ----------
+let drag=null;
+cv.addEventListener('pointerdown',e=>{if(M.view!=='3d')return;drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;C.az-=(e.clientX-drag[0])*0.4;C.el=Math.max(3,Math.min(85,C.el+(e.clientY-drag[1])*0.4));drag=[e.clientX,e.clientY];draw()});
+const endDrag=()=>{drag=null};cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+cv.addEventListener('wheel',e=>{if(M.view!=='3d')return;e.preventDefault();C.zoom=Math.max(0.3,Math.min(4,C.zoom*Math.exp(e.deltaY*0.001)));draw()},{passive:false});
+cv.addEventListener('dblclick',()=>{if(M.view!=='3d')return;C={...C0};draw()});
+
+// ---------- play, reset, copy ----------
 const pb=document.getElementById('play');
+function stop(){if(anim){cancelAnimationFrame(anim);anim=null}tA=null;pb.textContent='Play'}
 pb.addEventListener('click',()=>{
- if(anim){cancelAnimationFrame(anim);anim=null;pb.textContent='Play';return}
- const end=(S.T!=null?S.T:S.pts[S.pts.length-1][0])*1.25,t0=performance.now();pb.textContent='Stop';
+ if(anim){stop();draw();return}
+ const end=S.R.tau+(S.T!=null?S.T:S.pts[S.pts.length-1][0])*1.25,t0=performance.now();pb.textContent='Stop';
  const fr=now=>{tA=(now-t0)/1000;if(tA>end){tA=end;draw();anim=null;pb.textContent='Play';return}draw();anim=requestAnimationFrame(fr)};
  anim=requestAnimationFrame(fr);
 });
-document.getElementById('reset').addEventListener('click',()=>{V={...defs};try{localStorage.removeItem('shotsim')}catch(e){}sync();tA=null;sim();draw()});
+document.getElementById('reset').addEventListener('click',()=>{V={...defs};M={...tdefs,view:M.view};try{localStorage.removeItem('shotsim')}catch(e){}save();sync();stop();sim();draw()});
 document.getElementById('copy').addEventListener('click',async()=>{
- const txt=Object.entries(V).map(([k,v])=>k+' = '+v).join('\n');
+ const txt=Object.entries(M).map(([k,v])=>k+' = '+v).concat(Object.entries(V).map(([k,v])=>k+' = '+v)).join('\n');
  try{await navigator.clipboard.writeText(txt);document.getElementById('copied').textContent='Copied'}catch(e){document.getElementById('copied').textContent='Copy blocked here: '+txt.replace(/\n/g,', ')}
 });
 sync();sim();draw();
