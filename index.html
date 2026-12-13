@@ -90,6 +90,10 @@ legend{font:600 17px Outfit,sans-serif;padding:0 6px}
 .blurb summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:28px;display:list-item}
 .blurb summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .blurb p{margin:6px 0 0}
+.lock{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 12px;font-size:13px}
+.lock p{margin:0 0 6px;color:var(--ink)}
+.lock label{display:flex;gap:8px;align-items:center;min-height:32px;cursor:pointer;font-weight:600}
+.lock input{width:18px;height:18px;accent-color:var(--acc)}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:4px 10px;align-items:center;margin-bottom:10px}
 .row.dim{opacity:.45}
 .row label{font-size:14px;grid-column:1/-1}
@@ -182,6 +186,14 @@ function save(){try{localStorage.setItem('shotsim',JSON.stringify(V));localStora
 const G=document.getElementById('groups');
 G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>${t}</legend><details class="blurb"><summary>About this group</summary><p>${blurb}</p></details>${rows.map(([k,l,a,b,s,,u])=>
  `<div class="row" id="row_${k}"><label for="r_${k}">${l}${u?' ('+u+')':''}</label><input type="range" id="r_${k}" data-k="${k}" min="${a}" max="${b}" step="${s}"><input type="number" id="n_${k}" data-k="${k}" step="${s}" aria-label="${l}"></div>`).join('')}</fieldset>`).join('');
+// Ball coefficients are locked by default (calibrated to pollen); a checkbox unlocks them.
+const BALL_KEYS=['Cd','D','m','L'];
+{const f=document.getElementById('row_Cd').closest('fieldset'),d=document.createElement('div');d.className='lock';
+ d.innerHTML='<p>These are already calibrated to pollen. Only change them to model a different ball.</p><label><input type="checkbox" id="ballEdit"> Edit ball coefficients</label>';
+ f.querySelector('details').after(d)}
+const ballEdit=document.getElementById('ballEdit');
+function lockBall(){BALL_KEYS.forEach(k=>{const on=ballEdit.checked;document.getElementById('r_'+k).disabled=!on;document.getElementById('n_'+k).disabled=!on;document.getElementById('row_'+k).classList.toggle('dim',!on)})}
+ballEdit.addEventListener('change',lockBall);lockBall();
 const CT=document.getElementById('ctl');
 CT.innerHTML=SEG.map(([k,l,opts])=>`<div><span class="lab">${l}</span><span class="seg" role="group" aria-label="${l}">${opts.map(([v,t])=>`<button type="button" data-seg="${k}" data-v="${v}">${t}</button>`).join('')}</span></div>`).join('');
 const KB=document.getElementById('kinbar');
