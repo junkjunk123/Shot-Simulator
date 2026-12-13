@@ -91,7 +91,8 @@ legend{font:600 17px Outfit,sans-serif;padding:0 6px}
 .blurb summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .blurb p{margin:6px 0 0}
 .lock{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 12px;font-size:13px}
-.lock p{margin:0 0 6px;color:var(--ink)}
+.lock p{margin:0;color:var(--ink)}
+.lock p+label{margin-top:6px}
 .lock label{display:flex;gap:8px;align-items:center;min-height:32px;cursor:pointer;font-weight:600}
 .lock input{width:18px;height:18px;accent-color:var(--acc)}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:4px 10px;align-items:center;margin-bottom:10px}
@@ -190,6 +191,9 @@ G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>
 const BALL_KEYS=['Cd','D','m','L'];
 {const f=document.getElementById('row_Cd').closest('fieldset'),d=document.createElement('div');d.className='lock';
  d.innerHTML='<p>These are already calibrated to pollen. Only change them to model a different ball.</p><label><input type="checkbox" id="ballEdit"> Edit ball coefficients</label>';
+ f.querySelector('details').after(d)}
+{const f=document.getElementById('row_zg').closest('fieldset'),d=document.createElement('div');d.className='lock';
+ d.innerHTML='<p>Goal aim height, vertical tolerance and goal width are already calibrated to the cells.</p>';
  f.querySelector('details').after(d)}
 const ballEdit=document.getElementById('ballEdit');
 function lockBall(){BALL_KEYS.forEach(k=>{const on=ballEdit.checked;document.getElementById('r_'+k).disabled=!on;document.getElementById('n_'+k).disabled=!on;document.getElementById('row_'+k).classList.toggle('dim',!on)})}
