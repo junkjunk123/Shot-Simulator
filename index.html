@@ -199,7 +199,7 @@ G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>
 // Ball coefficients are locked by default (calibrated to pollen); a checkbox unlocks them.
 const BALL_KEYS=['Cd','D','m','L'];
 {const f=document.getElementById('row_Cd').closest('fieldset'),d=document.createElement('div');d.className='lock';
- d.innerHTML='<p>These are already calibrated to pollen. Only change them to model a different ball.</p><label><input type="checkbox" id="ballEdit"> Edit ball coefficients</label>';
+ d.innerHTML='<p>These are already calibrated to pollen. The manual (section 9.8) and AndyMark (am-5851) give about 2.8 in and 0.055 lb; the 2.86 in default is the team\'s measurement, and the manual notes the balls vary in size. Only change these to model a different ball.</p><label><input type="checkbox" id="ballEdit"> Edit ball coefficients</label>';
  f.querySelector('details').after(d)}
 {const f=document.getElementById('row_zb').closest('fieldset'),d=document.createElement('div');d.className='lock';
  d.innerHTML='<p>These come from the BIOBUZZ Competition Manual, section 9.6.2 and Figures 9-9 to 9-11: the opening\'s bottom edge is 53.5 in above the tiles and its top 65.6 in, with the HIVE tipped 30°.</p>';

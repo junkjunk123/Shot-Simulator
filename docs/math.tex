@@ -114,7 +114,7 @@ where $v_0$ is the ball exit speed relative to the robot (in/s), $\theta$ is the
 \section{Ball flight}\label{sec:flight}
 
 \subsection{Governing equations}
-The ball has diameter $D=2.86$\,in, mass $m=0.055$\,lb and drag coefficient $C_d=0.43$. With air density $\rho=1.225$\,kg/m$^3$ and frontal area $A=\pi D^2/4$, the quadratic drag acceleration on a ball of velocity $\vv=(v_x,v_y,v_z)$ is $-k\norm{\vv}\vv$ with
+The ball has diameter $D=2.86$\,in, mass $m=0.055$\,lb and drag coefficient $C_d=0.43$. The Competition Manual (section 9.8) lists POLLEN as approximately 2.8\,in polyethylene balls (AndyMark am-5851) that are not perfectly spherical and vary in size. AndyMark's specification is 2.8\,in and 0.055\,lb. The 2.86\,in default is the team's own measurement, which makes $k$ about 4\% larger than at 2.8\,in. $C_d$ is not specified by either source. With air density $\rho=1.225$\,kg/m$^3$ and frontal area $A=\pi D^2/4$, the quadratic drag acceleration on a ball of velocity $\vv=(v_x,v_y,v_z)$ is $-k\norm{\vv}\vv$ with
 \begin{equation}
 k=\frac{\rho\,C_d\,A}{2m}\approx 0.0438\ \mathrm{m^{-1}}\approx 1.11\times10^{-3}\ \mathrm{in^{-1}}.
 \end{equation}
