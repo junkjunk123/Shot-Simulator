@@ -8,8 +8,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f0f8);--mute:light-dark(#5a6b80,#93a6bc);--sky:light-dark(#4fb3e8,#2a7fb0);--acc:#ff7a1a;--line:light-dark(#d7e2ec,#22364d);--panel:light-dark(#f3f8fc,#102036);--ok:light-dark(#1d7a4a,#5fd39a);--bad:light-dark(#c2372b,#ff8a7d)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light;--bg:#ffffff;--ink:#10223a;--mute:#5a6b80;--sky:#4fb3e8;--acc:#ff7a1a;--line:#d7e2ec;--panel:#f3f8fc;--ok:#1d7a4a;--bad:#c2372b}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0b1726;--ink:#e8f0f8;--mute:#93a6bc;--sky:#2a7fb0;--line:#22364d;--panel:#102036;--ok:#5fd39a;--bad:#ff8a7d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0b1726;--ink:#e8f0f8;--mute:#93a6bc;--sky:#2a7fb0;--line:#22364d;--panel:#102036;--ok:#5fd39a;--bad:#ff8a7d}
+#err{display:none;background:#c2372b;color:#fff;padding:10px 16px;font:14px/1.4 system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
@@ -18,6 +20,8 @@ h1,h2{font-family:Outfit,Inter,sans-serif;font-weight:600;line-height:1.05;margi
 </style>
 </head>
 <body>
+<div id="err"></div>
+<script>window.onerror=function(m,src,l){var e=document.getElementById('err');e.style.display='block';e.textContent='Script error: '+m+' (line '+l+'). Please report this.';};</script>
 
 <style>
 header{background:var(--sky);color:#fff;padding:20px 0 16px}
@@ -181,7 +185,7 @@ const ro=new ResizeObserver(draw);ro.observe(cv);
 const pb=document.getElementById('play');
 pb.addEventListener('click',()=>{
  if(anim){cancelAnimationFrame(anim);anim=null;pb.textContent='Play';return}
- const end=(S.T??S.pts[S.pts.length-1][0])*1.25,t0=performance.now();pb.textContent='Stop';
+ const end=(S.T!=null?S.T:S.pts[S.pts.length-1][0])*1.25,t0=performance.now();pb.textContent='Stop';
  const fr=now=>{tA=(now-t0)/1000;if(tA>end){tA=end;draw();anim=null;pb.textContent='Play';return}draw();anim=requestAnimationFrame(fr)};
  anim=requestAnimationFrame(fr);
 });
