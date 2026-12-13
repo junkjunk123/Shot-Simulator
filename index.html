@@ -127,10 +127,8 @@ function sim(){
   if(T===null&&x<V.d&&nx>=V.d){const q=(V.d-x)/(nx-x);T=t+q*dt;Zg=z+q*(nz-z);ang=Math.atan2(-vz,vx)*180/Math.PI}
   x=nx;z=nz;t+=dt;apex=Math.max(apex,z);pts.push([t,x,z]);
  }
- // linear-drag closed form for comparison
- const vx0=v*Math.cos(th)+V.vr,vz0=v*Math.sin(th),c=k*Math.hypot(vx0,vz0);
- const Tl=(c*V.d/vx0<1&&vx0>0)?-Math.log(1-c*V.d/vx0)/c:null;
- S={v,th:th*180/Math.PI,pts,T,Zg,apex,ang,Tl,vx0};
+ const vx0=v*Math.cos(th)+V.vr;
+ S={v,th:th*180/Math.PI,pts,T,Zg,apex,ang,vx0};
  out();
 }
 const O=document.getElementById('out');
@@ -146,7 +144,6 @@ function out(){
  <div><span>Launch angle</span><b>${f(S.th,1)}°</b><span>from hood ${f(V.h,2)}</span></div>
  <div><span>Apex height</span><b>${f(S.apex,1)} in</b><span>highest point</span></div>
  <div><span>Entry angle</span><b>${f(S.ang,1)}°</b><span>below horizontal at goal</span></div>
- <div><span>Air time, linear-drag formula</span><b>${f(S.Tl,3)} s</b><span>closed form, for comparison</span></div>
  <div><span>Horizontal speed at launch</span><b>${f(S.vx0,0)} in/s</b><span>includes robot speed</span></div>`;
 }
 

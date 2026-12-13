@@ -13,7 +13,7 @@ Interactive side-view simulator for a robot ball shooter. Open `index.html` in a
 
 ## Outputs
 
-Whether the shot scores (or misses high/low and by how much), air time to the goal, height at the goal, exit speed, launch angle, apex height, entry angle, and the linear-drag closed-form air time for comparison.
+Whether the shot scores (or misses high/low and by how much), air time to the goal, height at the goal, exit speed, launch angle, apex height and entry angle.
 
 ## Calibrating
 
