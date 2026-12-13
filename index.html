@@ -87,6 +87,9 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:12px 14px 6px;m
 fieldset[hidden]{display:none}
 legend{font:600 17px Outfit,sans-serif;padding:0 6px}
 .blurb{color:var(--mute);font-size:13px;line-height:1.45;margin:0 0 12px}
+.blurb summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:28px;display:list-item}
+.blurb summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.blurb p{margin:6px 0 0}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:4px 10px;align-items:center;margin-bottom:10px}
 .row.dim{opacity:.45}
 .row label{font-size:14px;grid-column:1/-1}
@@ -177,7 +180,7 @@ function save(){try{localStorage.setItem('shotsim',JSON.stringify(V));localStora
 
 // ---------- controls ----------
 const G=document.getElementById('groups');
-G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>${t}</legend><p class="blurb">${blurb}</p>${rows.map(([k,l,a,b,s,,u])=>
+G.innerHTML=P.map(([t,mode,blurb,rows])=>`<fieldset data-mode="${mode}"><legend>${t}</legend><details class="blurb"><summary>About this group</summary><p>${blurb}</p></details>${rows.map(([k,l,a,b,s,,u])=>
  `<div class="row" id="row_${k}"><label for="r_${k}">${l}${u?' ('+u+')':''}</label><input type="range" id="r_${k}" data-k="${k}" min="${a}" max="${b}" step="${s}"><input type="number" id="n_${k}" data-k="${k}" step="${s}" aria-label="${l}"></div>`).join('')}</fieldset>`).join('');
 const CT=document.getElementById('ctl');
 CT.innerHTML=SEG.map(([k,l,opts])=>`<div><span class="lab">${l}</span><span class="seg" role="group" aria-label="${l}">${opts.map(([v,t])=>`<button type="button" data-seg="${k}" data-v="${v}">${t}</button>`).join('')}</span></div>`).join('');
