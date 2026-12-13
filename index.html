@@ -110,17 +110,25 @@ legend{font:600 17px Outfit,sans-serif;padding:0 6px}
 // ---------- parameters: [group title, mode ('' | 'simple' | 'kin'), blurb, rows] ----------
 // row: [key, label, min, max, step, default, unit]
 const P=[
- ['Shot','','What the driver commands for this shot. Flywheel command and hood position are raw shooter inputs that the calibration maps turn into exit speed and launch angle. Distance runs from the robot\'s starting centre to the goal plane.',[
-  ['F','Flywheel command',0,2600,1,1400,''],
-  ['h','Hood position',0,1,0.01,0.4,''],
+ ['Shot','','What the driver commands for this shot. Flywheel command and hood position are raw shooter inputs that the calibration maps turn into exit speed and launch angle. Distance runs along the floor from the robot\'s starting centre to the goal: to the bottom edge (lip) of the cell opening, or to the plane of the simple window.',[
+  ['F','Flywheel command',0,2600,1,1500,''],
+  ['h','Hood position',0,1,0.01,0.35,''],
   ['d','Distance to goal',0,160,1,60,'in']]],
  ['Shooter calibration (linear maps)','','Exit speed = aF × flywheel + bF; launch angle = θ0 + θ1 × hood, in degrees above horizontal. The defaults are made-up placeholders chosen so the default shot scores; calibrate them from a few static shots.',[
   ['aF','Exit speed per flywheel unit',0,0.4,0.001,0.164,'in/s per unit'],
   ['bF','Exit speed offset',-200,200,1,0,'in/s'],
   ['th0','Launch angle at hood 0',0,90,0.5,65,'deg'],
   ['th1','Launch angle change, hood 0 to 1',-90,90,0.5,-30,'deg']]],
- ['Goal and launch','','The ball leaves the turret at the launch height. The goal window is a rectangle in the goal plane, centred straight ahead of the start point at the aim height: ± the vertical tolerance tall and the goal width wide (default 10 in).',[
-  ['z0','Launch height',0,40,0.5,12,'in'],
+ ['Launch','','The ball leaves the turret at the launch height.',[
+  ['z0','Launch height',0,40,0.5,12,'in']]],
+ ['Goal: BIOBUZZ cell','cell','The upward-facing cell of a HIVE. Its opening is a pentagon (flat bottom edge, two straight sides, a peaked top) whose bottom edge sits at the lip height. The HIVE is tipped so the opening leans back from vertical by the pitch angle and faces the shooter and upward; the box behind it is the cell depth deep. The ball scores when its centre crosses the opening at least one ball radius inside the rim. The opening is centred straight ahead of the start point.',[
+  ['zb','Lip height (bottom of opening)',0,90,0.1,53.5,'in'],
+  ['pit','Pitch back from vertical',0,60,0.5,30,'deg'],
+  ['cw','Opening width',0,40,0.01,20,'in'],
+  ['cs','Opening side height',0,30,0.01,7.61,'in'],
+  ['ch','Opening height to apex',0,30,0.01,14,'in'],
+  ['cdep','Cell depth',0,30,0.01,12.04,'in']]],
+ ['Goal: simple window','window','The older flat model: a rectangle in a vertical plane at the goal distance, centred at the aim height, ± the vertical tolerance tall and the goal width wide.',[
   ['zg','Goal aim height',0,90,0.5,53.5,'in'],
   ['w','Vertical tolerance (±)',0,12,0.1,3.8,'in'],
   ['gw','Goal width',0,40,0.5,10,'in']]],
@@ -167,7 +175,8 @@ const P=[
 const SEG=[
  ['view','View',[['2d','2D: height vs range'],['3d','3D: with turret']]],
  ['aim','Aim',[['lead','Lead (auto)'],['point','Point at goal'],['manual','Manual']]],
- ['motion','Robot motion',[['simple','Simple'],['kin','Kinematic model']]]
+ ['motion','Robot motion',[['simple','Simple'],['kin','Kinematic model']]],
+ ['goal','Goal model',[['cell','BIOBUZZ cell (manual)'],['window','Simple window']]]
 ];
 const PRESETS=[
  ['Accelerating from rest',()=>({vf0:0,vs0:0,w0:0,uf:1,us:0,ut:0})],
@@ -177,7 +186,7 @@ const PRESETS=[
 ];
 const defs={},lim={};P.forEach(g=>g[3].forEach(r=>{defs[r[0]]=r[5];lim[r[0]]=[r[2],r[3]]}));
 const clampV=(k,x)=>Math.max(lim[k][0],Math.min(lim[k][1],x));
-const tdefs={view:'2d',aim:'lead',motion:'simple',rot:true};
+const tdefs={view:'2d',aim:'lead',motion:'simple',goal:'cell',rot:true};
 let V={...defs},M={...tdefs};
 try{const s=JSON.parse(localStorage.getItem('shotsim')||'null');if(s)for(const k in defs)if(typeof s[k]==='number'&&isFinite(s[k]))V[k]=clampV(k,s[k])}catch(e){}
 try{const s=JSON.parse(localStorage.getItem('shotsim_modes')||'null');if(s)for(const k in tdefs)if(typeof s[k]===typeof tdefs[k])M[k]=s[k]}catch(e){}
@@ -192,8 +201,11 @@ const BALL_KEYS=['Cd','D','m','L'];
 {const f=document.getElementById('row_Cd').closest('fieldset'),d=document.createElement('div');d.className='lock';
  d.innerHTML='<p>These are already calibrated to pollen. Only change them to model a different ball.</p><label><input type="checkbox" id="ballEdit"> Edit ball coefficients</label>';
  f.querySelector('details').after(d)}
+{const f=document.getElementById('row_zb').closest('fieldset'),d=document.createElement('div');d.className='lock';
+ d.innerHTML='<p>These come from the BIOBUZZ Competition Manual, section 9.6.2 and Figures 9-9 to 9-11: the opening\'s bottom edge is 53.5 in above the tiles and its top 65.6 in, with the HIVE tipped 30°.</p>';
+ f.querySelector('details').after(d)}
 {const f=document.getElementById('row_zg').closest('fieldset'),d=document.createElement('div');d.className='lock';
- d.innerHTML='<p>Goal aim height, vertical tolerance and goal width are already calibrated to the cells.</p>';
+ d.innerHTML='<p>The team\'s earlier calibration of the cells as a flat vertical window.</p>';
  f.querySelector('details').after(d)}
 const ballEdit=document.getElementById('ballEdit');
 function lockBall(){BALL_KEYS.forEach(k=>{const on=ballEdit.checked;document.getElementById('r_'+k).disabled=!on;document.getElementById('n_'+k).disabled=!on;document.getElementById('row_'+k).classList.toggle('dim',!on)})}
@@ -206,7 +218,7 @@ const rotBox=document.getElementById('rot');
 function sync(){
  for(const k in V){document.getElementById('r_'+k).value=V[k];document.getElementById('n_'+k).value=V[k]}
  CT.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',M[b.dataset.seg]===b.dataset.v?'true':'false'));
- G.querySelectorAll('fieldset').forEach(f=>{const m=f.dataset.mode;f.hidden=!!m&&m!==M.motion});
+ G.querySelectorAll('fieldset').forEach(f=>{const m=f.dataset.mode;f.hidden=!!m&&m!==M.motion&&m!==M.goal});
  document.getElementById('row_ya').classList.toggle('dim',M.aim!=='manual');
  KB.hidden=M.motion!=='kin';rotBox.checked=M.rot;
  cv.classList.toggle('orbit',M.view==='3d');
@@ -246,18 +258,30 @@ function kinRobot(){
  return{x,y,h,vx:c*v[0]-s*v[1],vy:s*v[0]+c*v[1],om:v[2],tau:n*DT,path,vb:v};
 }
 
+// ---------- goal geometry ----------
+// Cell: opening plane through the lip (x = d, z = zb), leaning back by the pitch.
+// Outward normal n = (-cos p, 0, sin p); up-slope axis e_u = (sin p, 0, cos p).
+// Below the lip the goal surface is the vertical plane x = d (the cell's underside/structure).
+// gs > 0 on the shooter's side; it is continuous at z = zb. Window: p = 0 and no lip, so gs = d - x.
+function goalGeom(){if(M.goal==='cell'){const p=V.pit*D2R;return{cell:true,cp:Math.cos(p),sp:Math.sin(p),zb:V.zb}}return{cell:false,cp:1,sp:0,zb:-1e9}}
+let GG=goalGeom();
+const gs=(x,z)=>z>=GG.zb?GG.cp*(V.d-x)+GG.sp*(z-GG.zb):GG.cp*(V.d-x);
+// distance up the opening from the lip (negative = below the lip)
+const upU=(x,z)=>z>=GG.zb?GG.sp*(x-V.d)+GG.cp*(z-GG.zb):z-GG.zb;
+
 // ---------- ball flight (3D, RK4) ----------
 function fly(p,u,k,ge,rec){
  const der=s=>{const sp=Math.sqrt(s[3]*s[3]+s[4]*s[4]+s[5]*s[5]);return[s[3],s[4],s[5],-k*sp*s[3],-k*sp*s[4],-ge-k*sp*s[5]]};
  const add=(s,d,h)=>s.map((x,i)=>x+h*d[i]);
- let s=[p[0],p[1],p[2],u[0],u[1],u[2]],t=0,apex=s[2];const pts=[[0,s[0],s[1],s[2]]],o={pts,T:null,Y:null,Z:null,ang:null,landed:false,landX:null,past:p[0]>=V.d};
+ let s=[p[0],p[1],p[2],u[0],u[1],u[2]],t=0,apex=s[2];const pts=[[0,s[0],s[1],s[2]]],o={pts,T:null,X:null,Y:null,Z:null,ang:null,landed:false,landX:null,past:gs(p[0],p[2])<=0};
  while(t<3&&s[0]<V.d+80){
   const k1=der(s),k2=der(add(s,k1,DT/2)),k3=der(add(s,k2,DT/2)),k4=der(add(s,k3,DT));
   const n=s.map((x,i)=>x+DT/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
   // fraction of this step at which the ball reaches the floor (1 = not this step)
   const ql=n[2]<=0&&s[5]<=0?s[2]/Math.max(s[2]-n[2],1e-12):(n[2]<=0?0:1);
-  if(o.T===null&&s[0]<V.d&&n[0]>=V.d){const q=(V.d-s[0])/(n[0]-s[0]);
-   if(q<=ql){o.T=t+q*DT;o.Y=s[1]+q*(n[1]-s[1]);o.Z=s[2]+q*(n[2]-s[2]);
+  const g0=gs(s[0],s[2]),g1=gs(n[0],n[2]);
+  if(o.T===null&&g0>0&&g1<=0){const q=g0/(g0-g1);
+   if(q<=ql){o.T=t+q*DT;o.X=s[0]+q*(n[0]-s[0]);o.Y=s[1]+q*(n[1]-s[1]);o.Z=s[2]+q*(n[2]-s[2]);
     o.ang=Math.atan2(-n[5],Math.hypot(n[3],n[4]))/D2R;if(!rec)return o}}
   if(n[2]<=0){const q=Math.max(0,Math.min(1,ql));o.landed=o.T===null;o.landX=s[0]+q*(n[0]-s[0]);
    if(rec)pts.push([t+q*DT,o.landX,s[1]+q*(n[1]-s[1]),0]);break}
@@ -283,6 +307,7 @@ function solveLead(phi0,yAt,dist){
 }
 let S=null,anim=null,tA=null;
 function sim(){
+ GG=goalGeom();
  const th=(V.th0+V.th1*V.h)*D2R,v=V.aF*V.F+V.bF;
  const r=0.0127*V.D,A=Math.PI*r*r,mk=V.m*0.4536;
  const k=1.225*V.Cd*A/(2*mk)/39.37,ge=g*(1-V.L);
@@ -295,6 +320,9 @@ function sim(){
  if(M.aim==='manual')phi+=V.ya*D2R;
  else if(M.aim==='lead'){lead=solveLead(phiPt,f=>fly(p,launch(f),k,ge,false).Y,V.d-p[0]);phi=lead.phi}
  const F=fly(p,launch(phi),k,ge,true);
+ // a scoring ball drops into the cell: stop the drawn flight at the opening
+ if(GG.cell&&F.T!=null){const m=cellMargins(F.Y,upU(F.X,F.Z));
+  if(m.side>=0&&m.lip>=0&&m.roof>=0){F.pts=F.pts.filter(q=>q[0]<F.T);F.pts.push([F.T,F.X,F.Y,F.Z])}}
  S={v,th:th/D2R,phi,phiPt,lead,R,p,rt,dir:[Math.cos(th)*Math.cos(phi),Math.cos(th)*Math.sin(phi),Math.sin(th)],...F};
  out();
 }
@@ -304,24 +332,31 @@ const O=document.getElementById('out');
 // format after rounding so that a value that rounds to zero never prints as -0.0
 const f=(x,n=2)=>{if(x==null||!isFinite(x))return'—';const t=x.toFixed(n);return parseFloat(t)===0?t.replace('-',''):t};
 const sg=(x,n)=>{if(x==null)return'—';const t=f(x,n);return t[0]==='-'||parseFloat(t)===0?t:'+'+t};
+// cell scoring: ball centre at least one radius inside the pentagon (Y across, U up the slope)
+function cellMargins(Y,U){const r=V.D/2,a=Math.abs(Y),hw=V.cw/2,L=Math.hypot(V.ch-V.cs,hw)||1;
+ return{side:hw-r-a,lip:U-r,roof:-((V.ch-V.cs)*a+hw*(U-V.ch))/L-r}}
 function out(){
- const dz=S.Z==null?null:S.Z-V.zg,dy=S.Y,hw=V.gw/2;
- const hit=dz!=null&&Math.abs(dz)<=V.w&&Math.abs(dy)<=hw;
+ const cell=GG.cell,U=S.Z==null?null:upU(S.X,S.Z);
+ const dz=S.Z==null?null:cell?U:S.Z-V.zg,dy=S.Y,hw=cell?V.cw/2:V.gw/2;
+ let hit=false,cm=null;
+ if(dz!=null){if(cell){cm=cellMargins(dy,U);hit=cm.side>=0&&cm.lip>=0&&cm.roof>=0}else hit=Math.abs(dz)<=V.w&&Math.abs(dy)<=hw}
  let verdict='Never reaches the goal',vsub='3 s flight cap reached, or moving away from the goal plane';
- if(S.past){verdict='Robot is past the goal plane';vsub='launch point x = '+f(S.p[0],1)+' in is at or beyond the goal at '+f(V.d,1)+' in'}
+ if(S.past){verdict=cell?'Robot is past the cell opening':'Robot is past the goal plane';vsub='launch point x = '+f(S.p[0],1)+' in is at or beyond the goal at '+f(V.d,1)+' in'}
  else if(S.landed){verdict='Lands short';vsub='hits the floor at x = '+f(S.landX,1)+' in, before the goal at '+f(V.d,1)+' in'}
  if(S.T!=null){
-  const rz=Math.abs(dz)/Math.max(V.w,1e-9),ry=Math.abs(dy)/Math.max(hw,1e-9);
-  verdict=hit?'Scores':(rz>1&&(ry<=1||rz>=ry))?(dz>0?'Too high':'Too low'):(dy>0?'Misses left':'Misses right');
+  if(cell){const m=Math.min(cm.side,cm.lip,cm.roof);
+   verdict=hit?'Scores':m===cm.lip?'Too low':m===cm.roof?'Too high':(dy>0?'Misses left':'Misses right')}
+  else{const rz=Math.abs(dz)/Math.max(V.w,1e-9),ry=Math.abs(dy)/Math.max(hw,1e-9);
+   verdict=hit?'Scores':(rz>1&&(ry<=1||rz>=ry))?(dz>0?'Too high':'Too low'):(dy>0?'Misses left':'Misses right')}
  }
  const ah=f(Math.abs(dz),1),ay=f(Math.abs(dy),1);
- const hiTxt=dz==null?'':parseFloat(ah)===0?'at aim height':ah+' in '+(dz>0?'high':'low'),sdTxt=dy==null?'':parseFloat(ay)===0?'on centre':ay+' in '+(dy>0?'left':'right')+' of centre';
+ const hiTxt=dz==null?'':cell?(dz>=0?ah+' in up the opening from the lip':ah+' in below the lip'):parseFloat(ah)===0?'at aim height':ah+' in '+(dz>0?'high':'low'),sdTxt=dy==null?'':parseFloat(ay)===0?'on centre':ay+' in '+(dy>0?'left':'right')+' of centre';
  const R=S.R,spd=Math.hypot(R.vx,R.vy);
  const where=M.motion==='kin'?`after ${f(R.tau,2)} s, at (${f(R.x,1)}, ${f(R.y,1)}) in`:`spin ${f(R.om,2)} rad/s`;
  O.innerHTML=`
- <div class="verdict ${hit?'hit':'miss'}"><span>Result at ${f(V.d,0)} in</span><b>${verdict}</b><span>${dz==null?vsub:hiTxt+', '+sdTxt+'; window ±'+f(V.w,1)+' × ±'+f(hw,1)+' in'}</span></div>
+ <div class="verdict ${hit?'hit':'miss'}"><span>Result at ${f(V.d,0)} in</span><b>${verdict}</b><span>${dz==null?vsub:hiTxt+', '+sdTxt+(cell?'; opening '+f(V.cw,1)+' × '+f(V.ch,1)+' in at '+f(V.pit,1)+'°, centre must clear the rim by '+f(V.D/2,2)+' in':'; window ±'+f(V.w,1)+' × ±'+f(hw,1)+' in')}</span></div>
  <div><span>Air time to goal</span><b>${f(S.T,3)} s</b><span>from release</span></div>
- <div><span>Height at goal</span><b>${f(S.Z,1)} in</b><span>aim ${f(V.zg,1)} in</span></div>
+ <div><span>Height at goal</span><b>${f(S.Z,1)} in</b><span>${cell?'opening '+f(V.zb,1)+' to '+f(V.zb+V.ch*GG.cp,1)+' in':'aim '+f(V.zg,1)+' in'}</span></div>
  <div><span>Sideways miss at goal</span><b>${sg(dy,1)} in</b><span>+ = left of centre</span></div>
  <div><span>Turret yaw vs robot</span><b>${f(wrap((S.phi-R.h)/D2R),1)}°</b><span>world yaw ${f(wrap(S.phi/D2R),1)}°</span></div>
  ${S.lead&&!S.lead.ok?`<div><span>Lead angle</span><b>no solution</b><span>${S.landed?'lands short':'shot can\'t cancel the robot\'s sideways speed'}</span></div>`:`<div><span>Lead angle</span><b>${sg(wrap((S.phi-S.phiPt)/D2R),2)}°</b><span>vs pointing at goal</span></div>`}
@@ -353,7 +388,8 @@ function draw2d(W,H,col){
  const pxs=R.path.map(q=>q[1]),minX=Math.min(0,S.p[0],...pxs),maxX=Math.max(...pxs);
  const step=V.d*1.25>120?24:12;
  const x0=minX>=-8?0:Math.floor((minX-8)/step)*step;
- const xmax=Math.max(V.d*1.25,40,maxX+20),zmax=Math.max(V.zg+V.w+10,S.apex+8,40);
+ const gTop=GG.cell?V.zb+V.ch*GG.cp:V.zg+V.w,gBack=GG.cell?V.d+V.ch*GG.sp+V.cdep*GG.cp:V.d;
+ const xmax=Math.max(V.d*1.25,40,maxX+20,gBack+12),zmax=Math.max(gTop+10,S.apex+8,40);
  const L=40,B=26,sc=Math.min((W-L-10)/(xmax-x0),(H-B-10)/zmax);
  const X=x=>L+(x-x0)*sc,Z=z=>H-B-z*sc;
  cx.strokeStyle=col.line;cx.fillStyle=col.mute;
@@ -372,9 +408,19 @@ function draw2d(W,H,col){
  cx.fillStyle=col.ink;cx.fillRect(X(pose[1]-half(pose[3])),Z(top),2*half(pose[3])*sc,top*sc);
  cx.fillStyle=col.mute;cx.fillText('robot',X(pose[1])+4,Z(V.z0)-6);
  // goal window
- cx.strokeStyle=col.sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zg-V.w));cx.lineTo(X(V.d),Z(V.zg+V.w));cx.stroke();
- cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zg-V.w));cx.stroke();cx.setLineDash([]);
- cx.fillStyle=col.mute;cx.fillText('goal window',X(V.d)+8,Z(V.zg+V.w)-4);
+ if(GG.cell){
+  // side silhouette of the cell: opening edge (lip to apex) and the box behind it, along -n
+  const a=[V.d+V.ch*GG.sp,V.zb+V.ch*GG.cp],bk=[V.cdep*GG.cp,-V.cdep*GG.sp];
+  cx.beginPath();cx.moveTo(X(V.d),Z(V.zb));cx.lineTo(X(a[0]),Z(a[1]));cx.lineTo(X(a[0]+bk[0]),Z(a[1]+bk[1]));cx.lineTo(X(V.d+bk[0]),Z(V.zb+bk[1]));cx.closePath();
+  cx.save();cx.globalAlpha=.18;cx.fillStyle=col.sky;cx.fill();cx.restore();cx.strokeStyle=col.mute;cx.lineWidth=1;cx.stroke();
+  cx.strokeStyle=col.sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zb));cx.lineTo(X(a[0]),Z(a[1]));cx.stroke();
+  cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zb));cx.stroke();cx.setLineDash([]);
+  cx.fillStyle=col.mute;cx.textAlign='right';cx.fillText('cell opening ('+f(V.pit,0)+'°)',X(V.d)-8,Z(a[1])+4);cx.textAlign='left';
+ }else{
+  cx.strokeStyle=col.sky;cx.lineWidth=6;cx.beginPath();cx.moveTo(X(V.d),Z(V.zg-V.w));cx.lineTo(X(V.d),Z(V.zg+V.w));cx.stroke();
+  cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(X(V.d),Z(0));cx.lineTo(X(V.d),Z(V.zg-V.w));cx.stroke();cx.setLineDash([]);
+  cx.fillStyle=col.mute;cx.fillText('goal window',X(V.d)+8,Z(V.zg+V.w)-4);
+ }
  cx.textAlign='right';cx.fillText('range (in)',X(xmax),Z(0)-8);
  if(S.Y!=null)cx.fillText('side view · sideways miss '+sg(S.Y,1)+' in',X(xmax),14);
  cx.textAlign='left';cx.fillText('height (in)',L+6,14);
@@ -383,7 +429,7 @@ function draw2d(W,H,col){
  cx.strokeStyle=col.acc;cx.lineWidth=3;cx.beginPath();
  S.pts.forEach(([t,x,y,z],i)=>{if(z<0&&i>0)return;i?cx.lineTo(X(x),Z(z)):cx.moveTo(X(x),Z(z))});cx.stroke();
  cx.restore();
- if(S.Z!=null){cx.fillStyle=col.acc;cx.beginPath();cx.arc(X(V.d),Z(S.Z),5,0,7);cx.fill()}
+ if(S.Z!=null){cx.fillStyle=col.acc;cx.beginPath();cx.arc(X(S.X),Z(S.Z),5,0,7);cx.fill()}
  if(ball)ballDot(X(ball[1]),Z(ball[3]),Math.max(4,V.D/2*sc),col,ball[0]);
 }
 
@@ -418,9 +464,10 @@ function box3(Pj,pose,top,col,ghost){
 function draw3d(W,H,col){
  const {pose,ball}=frame(),R=S.R;
  const xs=R.path.map(q=>q[1]).concat([S.p[0]]),ys=R.path.map(q=>q[2]).concat(S.Y==null?[]:[S.Y]);
- const x0=Math.min(-12,Math.floor((Math.min(...xs)-14)/12)*12),x1=Math.ceil((Math.max(V.d,...xs)+24)/12)*12;
- const ym=Math.ceil((Math.max(36,V.gw/2+12,...ys.map(y=>Math.abs(y)+14)))/12)*12;
- const zt=Math.max(V.zg+V.w+10,S.apex+8,40);
+ const gBack=GG.cell?V.d+V.ch*GG.sp+V.cdep*GG.cp:V.d,gHW=GG.cell?V.cw/2:V.gw/2,gTop=GG.cell?V.zb+V.ch*GG.cp:V.zg+V.w,gBot=GG.cell?V.zb:V.zg-V.w;
+ const x0=Math.min(-12,Math.floor((Math.min(...xs)-14)/12)*12),x1=Math.ceil((Math.max(gBack,...xs)+24)/12)*12;
+ const ym=Math.ceil((Math.max(36,gHW+12,...ys.map(y=>Math.abs(y)+14)))/12)*12;
+ const zt=Math.max(gTop+10,S.apex+8,40);
  const Pj=camera(W,H,[(x0+x1)/2,0,zt*0.45],1.25*Math.hypot(x1-x0,2*ym,zt));
  // ground grid
  cx.strokeStyle=col.line;cx.lineWidth=1;
@@ -440,7 +487,7 @@ function draw3d(W,H,col){
  const top=Math.max(2,V.z0-2);
  if(R.path.length>1)box3(Pj,R.path[0],top,col,true);
  // goal post
- cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);poly(Pj,[[V.d,0,0],[V.d,0,V.zg-V.w]]);cx.stroke();cx.setLineDash([]);
+ cx.strokeStyle=col.mute;cx.lineWidth=1;cx.setLineDash([4,4]);poly(Pj,[[V.d,0,0],[V.d,0,gBot]]);cx.stroke();cx.setLineDash([]);
  // robot, turret, barrel
  box3(Pj,pose,top,col,false);
  const c=Math.cos(pose[3]),s=Math.sin(pose[3]),tp=[pose[1]+c*V.tx-s*V.ty,pose[2]+s*V.tx+c*V.ty];
@@ -451,10 +498,21 @@ function draw3d(W,H,col){
  // trajectory
  cx.strokeStyle=col.acc;cx.lineWidth=3;poly(Pj,S.pts.filter((q,i)=>!i||q[3]>=0).map(q=>[q[1],q[2],q[3]]));cx.stroke();
  // goal window
- const hw=V.gw/2,win=[[V.d,-hw,V.zg-V.w],[V.d,hw,V.zg-V.w],[V.d,hw,V.zg+V.w],[V.d,-hw,V.zg+V.w]];
- poly(Pj,win,true);cx.save();cx.globalAlpha=.3;cx.fillStyle=col.sky;cx.fill();cx.restore();cx.strokeStyle=col.sky;cx.lineWidth=2.5;cx.stroke();
- label(Pj,[V.d,-hw,V.zg+V.w+3],'goal window',col.mute);
- if(S.Z!=null){const q=Pj([V.d,S.Y,S.Z]);if(q){cx.fillStyle=col.acc;cx.strokeStyle=col.bg;cx.lineWidth=1.5;cx.beginPath();cx.arc(q[0],q[1],5,0,7);cx.fill();cx.stroke()}}
+ if(GG.cell){
+  // pentagon opening (Y across, U up the slope) and the back face one cell depth along -n
+  const hw=V.cw/2,pg=[[-hw,0],[hw,0],[hw,V.cs],[0,V.ch],[-hw,V.cs]];
+  const P3=(Y,U,b)=>[V.d+U*GG.sp+b*GG.cp,Y,V.zb+U*GG.cp-b*GG.sp];
+  const fr=pg.map(([Y,U])=>P3(Y,U,0)),bkp=pg.map(([Y,U])=>P3(Y,U,V.cdep));
+  cx.strokeStyle=col.mute;cx.lineWidth=1;poly(Pj,bkp,true);cx.stroke();
+  for(let i=0;i<5;i++){poly(Pj,[fr[i],bkp[i]]);cx.stroke()}
+  poly(Pj,fr,true);cx.save();cx.globalAlpha=.3;cx.fillStyle=col.sky;cx.fill();cx.restore();cx.strokeStyle=col.sky;cx.lineWidth=2.5;cx.stroke();
+  label(Pj,P3(-hw,V.ch+3,0),'cell opening',col.mute);
+ }else{
+  const hw=V.gw/2,win=[[V.d,-hw,V.zg-V.w],[V.d,hw,V.zg-V.w],[V.d,hw,V.zg+V.w],[V.d,-hw,V.zg+V.w]];
+  poly(Pj,win,true);cx.save();cx.globalAlpha=.3;cx.fillStyle=col.sky;cx.fill();cx.restore();cx.strokeStyle=col.sky;cx.lineWidth=2.5;cx.stroke();
+  label(Pj,[V.d,-hw,V.zg+V.w+3],'goal window',col.mute);
+ }
+ if(S.Z!=null){const q=Pj([S.X,S.Y,S.Z]);if(q){cx.fillStyle=col.acc;cx.strokeStyle=col.bg;cx.lineWidth=1.5;cx.beginPath();cx.arc(q[0],q[1],5,0,7);cx.fill();cx.stroke()}}
  if(ball){const q=Pj([ball[1],ball[2],ball[3]]);if(q)ballDot(q[0],q[1],Math.max(4,V.D/2*q[3]),col,ball[0])}
  cx.fillStyle=col.mute;cx.textAlign='right';cx.fillText('drag to orbit · wheel to zoom · double-click to reset',W-8,H-8);cx.textAlign='left';
 }

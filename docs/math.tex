@@ -77,15 +77,28 @@ The turret pivot (where balls leave the robot, horizontally) sits at $\rr_b=(t_x
  \node[orange!80!black] at (6.0,1.0) {\small launch yaw $\phi$};
  \draw[->] (4.1,1.58) arc (0:-14:2.4);
 \end{tikzpicture}
-\caption{Top view. The turret sits at body offset $\rr_b$; $h$ is the heading and $\phi$ the launch yaw, both measured counter-clockwise from $\mathbf{e}_x$. The ball must cross the plane $x=d$ inside the goal window.}\label{fig:topview}
+\caption{Top view. The turret sits at body offset $\rr_b$; $h$ is the heading and $\phi$ the launch yaw, both measured counter-clockwise from $\mathbf{e}_x$. The ball must cross the goal surface inside the opening (the simple window is shown).}\label{fig:topview}
 \end{figure}
 
-\paragraph{Goal window.}
-A shot scores if the ball crosses the plane $x=d$ with
+\paragraph{Goal: the BIOBUZZ cell.}
+The default goal is the upward-facing CELL of a HIVE, with geometry from the Competition Manual (section~9.6.2, Figures 9-9 to 9-11). Its opening is a pentagon of width $c_w=20$\,in, straight sides of height $c_s=7.61$\,in and apex height $c_h=14$\,in, with depth $c_d=12.04$\,in behind it. The tipped HIVE leans the opening back from vertical by the pitch $p=30^\circ$, with its bottom edge (the \emph{lip}) at $z_b=53.5$\,in. The figure's top-of-opening height $65.6$\,in is consistent with this: $z_b+c_h\cos p=53.5+14\cos30^\circ=65.6$\,in. Here $d$ is the downrange distance to the lip, so the lip is the line $\{(d,y,z_b)\}$. Define the outward unit normal and the up-slope axis
 \begin{equation}
-\abs{y}\le \tfrac12 g_w,\qquad \abs{z-z_g}\le w,
+\mathbf n=(-\cos p,\,0,\,\sin p),\qquad \mathbf e_u=(\sin p,\,0,\,\cos p),
 \end{equation}
-with $g_w=10$\,in, $z_g=53.5$\,in and $w=3.8$\,in. The ball is treated as a point; the tolerances above are the effective half-widths after accounting for the ball radius.
+so the opening is $\{(d,0,z_b)+Y\mathbf e_y+U\mathbf e_u : (Y,U)\in\Pi\}$, where $\Pi$ is the pentagon with vertices $(\pm\tfrac12c_w,0)$, $(\pm\tfrac12c_w,c_s)$ and $(0,c_h)$. The opening faces the shooter and upward, and the cell box lies along $-\mathbf n$. Below the lip, the goal surface is taken to be the vertical plane $x=d$ (the cell's underside and the HIVE structure). This gives the continuous signed function
+\begin{equation}
+s(\mathbf x)=\begin{cases}\cos p\,(d-x)+\sin p\,(z-z_b), & z\ge z_b,\\ \cos p\,(d-x), & z<z_b,\end{cases}
+\label{eq:goalsurf}
+\end{equation}
+which is positive on the shooter's side. The ball crosses the goal surface where $s$ changes sign from positive to non-positive. At the crossing, $Y=y$ and $U=\mathbf e_u\cdot(\mathbf x-(d,0,z_b))$ above the lip ($U=z-z_b<0$ below it). With ball radius $r=D/2$, the shot scores when the ball's centre is at least $r$ inside every edge of $\Pi$:
+\begin{equation}
+\tfrac12c_w-r-\abs{Y}\ge0,\qquad U-r\ge0,\qquad -\frac{(c_h-c_s)\abs{Y}+\tfrac12c_w\,(U-c_h)}{\sqrt{(c_h-c_s)^2+\tfrac14c_w^2}}-r\ge0,
+\label{eq:cellmargins}
+\end{equation}
+that is, against the sides, the lip and the roof edges. Because $\Pi$ is convex, these three conditions are exactly the condition that the centre is at least $r$ from every rim edge in the opening plane. The model ignores the rim's thickness, the ball striking the rim obliquely as it passes through the plane, and the ball hitting the walls of the box after entry. Because $\mathbf n$ tilts upward, a ball is entering whenever $\vv\cdot\mathbf n<0$, i.e.\ $v_x\cos p>v_z\sin p$. With $p=30^\circ$ this holds for any flight-path angle below $60^\circ$, and it holds for every descending ball.
+
+\paragraph{Goal: simple window.}
+The alternative \ui{Simple window} model is the team's earlier calibration of the cell as a flat vertical rectangle. It sets $p=0$ and removes the lip, so $s=d-x$, and it scores when $\abs{y}\le\tfrac12g_w$ and $\abs{z-z_g}\le w$, with $g_w=10$\,in, $z_g=53.5$\,in and $w=3.8$\,in treated as effective tolerances for the ball centre.
 
 %--------------------------------------------------------------------
 \section{Shooter maps}\label{sec:shooter}
@@ -133,12 +146,12 @@ The state $\mathbf{s}=(\mathbf{x},\vv)$ is advanced by the classical fourth-orde
 \begin{equation}
 \mathbf{s}_{n+1}=\mathbf{s}_n+\tfrac{\Delta t}{6}\,(\mathbf{k}_1+2\mathbf{k}_2+2\mathbf{k}_3+\mathbf{k}_4),\qquad \Delta t=1\ \mathrm{ms},
 \end{equation}
-where $\mathbf{k}_i$ are the usual stage evaluations of the right-hand side of \eqref{eq:flight}. Integration stops at the first step with $x_{n+1}\ge d$, or earlier if the ball reaches the floor ($z_{n+1}\le0$), if the elapsed time reaches the 3\,s cap, or if the range passes the cutoff $x>d+80$\,in. When the plane is reached, the crossing is then located by linear interpolation inside that step, with
+where $\mathbf{k}_i$ are the usual stage evaluations of the right-hand side of \eqref{eq:flight}. Integration stops at the first step with $s(\mathbf x_n)>0\ge s(\mathbf x_{n+1})$ (eq.~\eqref{eq:goalsurf}), or earlier if the ball reaches the floor ($z_{n+1}\le0$), if the elapsed time reaches the 3\,s cap, or if the range passes the cutoff $x>d+80$\,in. When the goal surface is reached, the crossing is located by linear interpolation inside that step, with
 \begin{equation}
-\beta=\frac{d-x_n}{x_{n+1}-x_n},\qquad T=t_n+\beta\,\Delta t,\qquad
-(y,z)_{\mathrm{cross}}=(1-\beta)(y,z)_n+\beta\,(y,z)_{n+1}.
+\beta=\frac{s(\mathbf x_n)}{s(\mathbf x_n)-s(\mathbf x_{n+1})},\qquad T=t_n+\beta\,\Delta t,\qquad
+\mathbf x_{\mathrm{cross}}=(1-\beta)\mathbf x_n+\beta\,\mathbf x_{n+1}.
 \end{equation}
-Otherwise the simulator reports a miss without a crossing: \ui{Lands short} if the floor was reached first, \ui{Robot is past the goal plane} if the launch point already lies beyond the plane $x=d$, and \ui{Never reaches the goal} for the time cap, the range cutoff or $v_x\le0$. A shot that does cross is labelled \ui{Scores} if $\abs{y}\le g_w/2$ and $\abs{z-z_g}\le w$; otherwise \ui{Too high}/\ui{Too low} or \ui{Misses left}/\ui{Misses right}, according to whether the vertical or the lateral error is larger relative to its tolerance. With $\Delta t=1$\,ms and RK4, the interpolation error dominates the integration error and is far below the goal tolerances. The outputs are:
+Otherwise the simulator reports a miss without a crossing: \ui{Lands short} if the floor was reached first, \ui{Robot is past the cell opening} (\ui{Robot is past the goal plane} for the window) if the launch point already has $s\le0$, and \ui{Never reaches the goal} for the time cap, the range cutoff or $v_x\le0$. For the cell, a shot that does cross is labelled \ui{Scores} if all three margins in \eqref{eq:cellmargins} are non-negative. Otherwise it is labelled by the most negative margin: lip $\to$ \ui{Too low}, roof $\to$ \ui{Too high}, sides $\to$ \ui{Misses left}/\ui{Misses right}. A scoring flight is drawn only up to the opening. For the simple window, the label is \ui{Scores} if $\abs{y}\le g_w/2$ and $\abs{z-z_g}\le w$; otherwise it is \ui{Too high}/\ui{Too low} or \ui{Misses left}/\ui{Misses right}, according to whether the vertical or the lateral error is larger relative to its tolerance. With $\Delta t=1$\,ms and RK4, the interpolation error dominates the integration error and is far below the goal tolerances. The outputs are:
 \begin{itemize}
  \item the air time $T$ to the plane $x=d$;
  \item the crossing height $z_{\mathrm{cross}}$ and sideways position $y_{\mathrm{cross}}$;
@@ -336,7 +349,7 @@ The terms are, in order: (i) error $\delta\tau$ in the release delay moves the l
 \begin{equation}
 \sqrt{1.2^2+1.35^2+1.2^2+2.25^2}\approx3.1\ \mathrm{in}\quad\text{(independent errors)}.
 \end{equation}
-The root-sum-square value assumes independent zero-mean errors and is not a bound. The goal half-width is $\pm5$\,in, so independent errors of this size use more than half of the lateral margin, and a coherent worst case can leave it. The vertical tolerance is $\pm3.8$\,in; radial-timing errors move the crossing height by about the path slope times $v_r\,\delta\tau$, roughly $0.6\times60\times0.02\approx0.7$\,in for a steep entry of slope $0.6$ (the default shot's entry is nearly flat, so the effect there is smaller still), much smaller than the lateral terms. In this example the velocity-estimation term is the largest single contribution; aim-solver error is not part of the budget. The numbers here are illustrative and not measured.
+The root-sum-square value assumes independent zero-mean errors and is not a bound. With the simple window the half-width is $\pm5$\,in, so independent errors of this size use more than half of the lateral margin, and a coherent worst case can leave it. The vertical tolerance is $\pm3.8$\,in; radial-timing errors move the crossing height by about the path slope times $v_r\,\delta\tau$, roughly $0.6\times60\times0.02\approx0.7$\,in for a steep entry of slope $0.6$ (the default shot's entry is nearly flat, so the effect there is smaller still), much smaller than the lateral terms. The manual's cell is more forgiving: its lateral margin for the ball centre is $\tfrac12c_w-r\approx8.6$\,in, and its usable height up the slope is roughly $c_s$ to $c_h$ minus $2r$. In this example the velocity-estimation term is the largest single contribution; aim-solver error is not part of the budget. The numbers here are illustrative and not measured.
 
 %--------------------------------------------------------------------
 \section{Simulator usage summary}\label{sec:usage}
@@ -353,9 +366,9 @@ Quoted text is the exact label in the user interface. The robot always starts at
  \item \ui{Kinematic model} (Section~\ref{sec:drive}): initial state \ui{Initial forward speed}, \ui{Initial left speed}, \ui{Initial spin rate}; inputs \ui{Drive input forward}, \ui{Drive input strafe (+ = left)}, \ui{Drive input turn (+ = CCW)}; \ui{Release delay}; the checkbox \ui{rotating frame}; and the group \ui{Drive model} with rows \ui{Top speed \ldots}, \ui{Accel b \ldots}, \ui{Accel a \ldots}, \ui{Brake b \ldots}, \ui{Brake a \ldots} (the parameters of Table~\ref{tab:drive}, one row per axis). The presets are \ui{Accelerating from rest}, \ui{Braking from top speed}, \ui{Cruising at top speed} and \ui{Spinning}. \ui{Spinning} is pure rotation ($v_f=0$), so it produces no sideslip; to see the outward sideslip of Section~\ref{sec:drive} use a forward drive input together with a turn input.
 \end{itemize}
 
-\paragraph{Other inputs.} \ui{Distance to goal}, \ui{Flywheel command}, \ui{Hood position}, \ui{Turret offset forward}, \ui{Turret offset left}, \ui{Robot heading}, \ui{Backspin lift (fraction of gravity)}, \ui{Goal aim height}, \ui{Vertical tolerance ($\pm$)}, \ui{Goal width}, \ui{Launch height}, the shooter calibration (\ui{Exit speed per flywheel unit}, \ui{Exit speed offset}, \ui{Launch angle at hood 0}, \ui{Launch angle change, hood 0 to 1}) and the ball (\ui{Drag coefficient}, \ui{Diameter}, \ui{Mass}).
+\paragraph{Other inputs.} \ui{Distance to goal}, \ui{Flywheel command}, \ui{Hood position}, \ui{Turret offset forward}, \ui{Turret offset left}, \ui{Robot heading}, \ui{Backspin lift (fraction of gravity)}, \ui{Goal model} (\ui{BIOBUZZ cell (manual)} or \ui{Simple window}); for the cell \ui{Lip height (bottom of opening)}, \ui{Pitch back from vertical}, \ui{Opening width}, \ui{Opening side height}, \ui{Opening height to apex} and \ui{Cell depth}; for the window \ui{Goal aim height}, \ui{Vertical tolerance ($\pm$)} and \ui{Goal width}; \ui{Launch height}, the shooter calibration (\ui{Exit speed per flywheel unit}, \ui{Exit speed offset}, \ui{Launch angle at hood 0}, \ui{Launch angle change, hood 0 to 1}) and the ball (\ui{Drag coefficient}, \ui{Diameter}, \ui{Mass}).
 
-\paragraph{Outputs.} The result card \ui{Result at $N$ in} ($N$ the goal distance) shows one verdict: \ui{Scores}, \ui{Too high}, \ui{Too low}, \ui{Misses left}, \ui{Misses right}, \ui{Lands short}, \ui{Robot is past the goal plane} or \ui{Never reaches the goal} (Section~\ref{sec:flight}). The readouts are \ui{Air time to goal}, \ui{Height at goal}, \ui{Sideways miss at goal}, \ui{Turret yaw vs robot}, \ui{Lead angle} (which shows a no-solution state when the lead solve fails), \ui{Robot speed at release}, \ui{Exit speed}, \ui{Launch angle}, \ui{Apex height} and \ui{Entry angle}. The buttons are \ui{Play}/\ui{Stop} (animate the flight), \ui{Reset values} and \ui{Copy values}.
+\paragraph{Outputs.} The result card \ui{Result at $N$ in} ($N$ the goal distance) shows one verdict: \ui{Scores}, \ui{Too high}, \ui{Too low}, \ui{Misses left}, \ui{Misses right}, \ui{Lands short}, \ui{Robot is past the cell opening} (or \ui{Robot is past the goal plane}) or \ui{Never reaches the goal} (Section~\ref{sec:flight}). The readouts are \ui{Air time to goal}, \ui{Height at goal}, \ui{Sideways miss at goal}, \ui{Turret yaw vs robot}, \ui{Lead angle} (which shows a no-solution state when the lead solve fails), \ui{Robot speed at release}, \ui{Exit speed}, \ui{Launch angle}, \ui{Apex height} and \ui{Entry angle}. The buttons are \ui{Play}/\ui{Stop} (animate the flight), \ui{Reset values} and \ui{Copy values}.
 
 \paragraph{Symbols and labels.}
 \begin{longtable}{@{}p{0.14\textwidth}p{0.78\textwidth}@{}}
@@ -369,6 +382,9 @@ $\eta$ & \ui{Hood position} (the UI does not use the letter $\eta$)\\
 $t_x,\ t_y$ & \ui{Turret offset forward}, \ui{Turret offset left}\\
 $h$ & \ui{Robot heading} (the UI does not use the letter $h$)\\
 $L$ & \ui{Backspin lift (fraction of gravity)}\\
+$z_b$ & \ui{Lip height (bottom of opening)}\\
+$p$ & \ui{Pitch back from vertical}\\
+$c_w,c_s,c_h,c_d$ & \ui{Opening width}, \ui{Opening side height}, \ui{Opening height to apex}, \ui{Cell depth}\\
 $z_g$ & \ui{Goal aim height}\\
 $w$ & \ui{Vertical tolerance ($\pm$)}\\
 $g_w$ & \ui{Goal width}\\
